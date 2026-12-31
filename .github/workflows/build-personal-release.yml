@@ -1,0 +1,403 @@
+name: Build Personal Release APK
+
+on:
+  push:
+    branches: [ main, audit-live, live-readiness-fixes ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main, audit-live, live-readiness-fixes ]
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: "Jalankan gate unit test wajib (fail-fast) sebelum build APK"
+        required: false
+        type: boolean
+        default: true
+      allow_ephemeral_keystore:
+        description: "Izinkan keystore sementara bila secrets belum diset (TIDAK bisa update in-place)"
+        required: false
+        type: boolean
+        default: false
+      publish_release:
+        description: "Terbitkan GitHub Release privat/internal dengan APK + SHA-256"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) }}
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Unit Tests (Mandatory Gate)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_tests != false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Verify required repository guards (.env.example)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f ".env.example" || { echo "::error::.env.example hilang (dibutuhkan Secrets Gradle Plugin)."; exit 1; }
+
+      - name: Run pre-release security audit gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/pre-release-security-audit.sh --strict
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configure Android SDK (unit tests)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "${GITHUB_ENV}"
+          if [[ ! -d "${SDK_DIR}/platforms/android-37" ]]; then
+            SDKMANAGER="$(ls -d "${SDK_DIR}/cmdline-tools/"*/bin/sdkmanager | sort -V | tail -n 1)"
+            set +o pipefail
+            yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+            set -o pipefail
+            "${SDKMANAGER}" "platform-tools" "platforms;android-37" || echo "::warning::platforms;android-37 belum tersedia di channel default sdkmanager."
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Cache Robolectric runtime artifacts
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.robolectric
+            ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --rerun-tasks --console=plain --no-daemon --stacktrace
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-reports-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+
+  static-lint:
+    name: Android Lint (Advisory Report)
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configure Android SDK (lint)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "${GITHUB_ENV}"
+          if [[ ! -d "${SDK_DIR}/platforms/android-37" ]]; then
+            SDKMANAGER="$(ls -d "${SDK_DIR}/cmdline-tools/"*/bin/sdkmanager | sort -V | tail -n 1)"
+            set +o pipefail
+            yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+            set -o pipefail
+            "${SDKMANAGER}" "platform-tools" "platforms;android-37" || echo "::warning::platforms;android-37 belum tersedia di channel default sdkmanager."
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      - name: Run Android Lint (Debug)
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:lintDebug --console=plain --no-daemon
+
+      - name: Upload lint reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-lint-report-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+
+  build-release:
+    name: Build Personal Release APK
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && (needs.unit-tests.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.run_tests == false && needs.unit-tests.result == 'skipped')) }}
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Verify required repository guards (.env.example)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f ".env.example" || { echo "::error::.env.example hilang (dibutuhkan Secrets Gradle Plugin)."; exit 1; }
+
+      - name: Run pre-release security audit gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/pre-release-security-audit.sh --strict
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "${GITHUB_ENV}"
+          SDKMANAGER="$(ls -d "${SDK_DIR}/cmdline-tools/"*/bin/sdkmanager | sort -V | tail -n 1)"
+          echo "Using sdkmanager: ${SDKMANAGER}"
+          set +o pipefail
+          yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+          set -o pipefail
+          "${SDKMANAGER}" "platform-tools"
+          if [[ ! -d "${SDK_DIR}/platforms/android-37" ]]; then
+            echo "android-37 platform missing; installing via sdkmanager..."
+            "${SDKMANAGER}" "platforms;android-37" || echo "::warning::platforms;android-37 belum tersedia di channel default sdkmanager."
+          fi
+          ls -la "${SDK_DIR}/build-tools" "${SDK_DIR}/platforms" || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Configure release signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALLOW_EPHEMERAL: ${{ github.event.inputs.allow_ephemeral_keystore }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="${RUNNER_TEMP}/release-upload.jks"
+          if [[ -n "${KEYSTORE_BASE64}" && -n "${SECRET_STORE_PASSWORD}" && -n "${SECRET_KEY_PASSWORD}" ]]; then
+            echo "Using persistent keystore from GitHub Secrets (supports in-place APK upgrades)."
+            printf '%s' "${KEYSTORE_BASE64}" | base64 -d > "${KEYSTORE_PATH}"
+            chmod 600 "${KEYSTORE_PATH}"
+            {
+              echo "KEYSTORE_PATH=${KEYSTORE_PATH}"
+              echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD}"
+              echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD}"
+            } >> "${GITHUB_ENV}"
+          elif [[ "${ALLOW_EPHEMERAL}" == "true" ]]; then
+            echo "::warning::Secret keystore belum lengkap dan allow_ephemeral_keystore=true. APK ini memakai kunci sementara dan TIDAK bisa menimpa versi lama. Ekspor backup sebelum uninstall."
+            RAND_PASS="$(openssl rand -hex 16)"
+            echo "::add-mask::${RAND_PASS}"
+            keytool -genkeypair \
+              -v \
+              -keystore "${KEYSTORE_PATH}" \
+              -storetype PKCS12 \
+              -alias upload \
+              -keyalg RSA \
+              -keysize 4096 \
+              -validity 365 \
+              -storepass "${RAND_PASS}" \
+              -keypass "${RAND_PASS}" \
+              -dname "CN=Personal Build, OU=Local, O=Personal, L=Jakarta, S=JK, C=ID"
+            {
+              echo "KEYSTORE_PATH=${KEYSTORE_PATH}"
+              echo "STORE_PASSWORD=${RAND_PASS}"
+              echo "KEY_PASSWORD=${RAND_PASS}"
+            } >> "${GITHUB_ENV}"
+          else
+            echo "::error::Secret KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD belum lengkap. Solusi 1 perintah (lokal/Codespaces): 'bash scripts/setup-ka10-secrets.sh'. Atau jalankan workflow_dispatch dengan allow_ephemeral_keystore=true untuk APK sementara tanpa secrets."
+            exit 1
+          fi
+
+      - name: Log standalone personal build mode
+        shell: bash
+        run: |
+          echo "Standalone personal APK build: Firebase/google-services.json not required (plugin disabled in app/build.gradle.kts)."
+
+      - name: Run Detekt static analysis (before APK assembly)
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:detekt --no-daemon --console=plain --stacktrace
+
+      - name: Upload Detekt report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: detekt-report-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            app/build/reports/detekt/
+
+      - name: Build release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK integrity (SHA-256 and apksigner)
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          test -f "${APK_PATH}"
+          echo "Release APK size:"
+          ls -lh "${APK_PATH}"
+          sha256sum "${APK_PATH}" > release-sha256.txt
+          cat release-sha256.txt
+          sha256sum -c release-sha256.txt
+
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1)"
+          test -x "${APKSIGNER}"
+          echo "Using apksigner: ${APKSIGNER}"
+          "${APKSIGNER}" verify --verbose --print-certs "${APK_PATH}" > apksigner-report.txt
+          test -s apksigner-report.txt
+          cat apksigner-report.txt
+
+          echo "R8 mapping artifacts:"
+          shopt -s nullglob
+          MAPPING_FILES=(app/build/outputs/mapping/release/mapping.*)
+          test "${#MAPPING_FILES[@]}" -gt 0
+          for mf in "${MAPPING_FILES[@]}"; do
+            test -s "${mf}"
+          done
+          test -s "${APK_PATH}"
+          test -s release-sha256.txt
+          test -s apksigner-report.txt
+          echo "Verified non-empty artifacts:"
+          ls -lh "${APK_PATH}" release-sha256.txt apksigner-report.txt "${MAPPING_FILES[@]}"
+
+      - name: Cleanup keystore
+        if: always()
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/release-upload.jks" "${RUNNER_TEMP}/ephemeral-upload.jks"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: goldnote-xau-personal-release
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/mapping/release/mapping.*
+            release-sha256.txt
+            apksigner-report.txt
+
+  publish-release:
+    name: Publish Private GitHub Release
+    if: ${{ needs.build-release.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) }}
+    needs: build-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: goldnote-xau-personal-release
+          path: release-dist
+
+      - name: Create or update private GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPO="${GITHUB_REPOSITORY:-pengawasencengsuherman-glitch/K11}"
+          TAG="${REF_NAME}"
+          if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
+            TAG="personal-${RUN_ID}"
+          fi
+          APK_FILE="release-dist/app/build/outputs/apk/release/app-release.apk"
+          SHA_FILE="release-dist/release-sha256.txt"
+          SIGNER_FILE="release-dist/apksigner-report.txt"
+          MISSING=()
+          for f in "${APK_FILE}" "${SHA_FILE}" "${SIGNER_FILE}"; do
+            if [[ ! -s "${f}" ]]; then
+              MISSING+=("${f}")
+            fi
+          done
+          if [[ "${#MISSING[@]}" -gt 0 ]]; then
+            echo "::error::Missing or empty required release artifact(s): ${MISSING[*]}"
+            exit 1
+          fi
+          NOTES="Personal release build from ${SHA} (run ${RUN_ID}). Verify SHA-256 via release-sha256.txt before sideloading."
+          if gh release view "${TAG}" -R "${REPO}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              "${APK_FILE}" \
+              "${SHA_FILE}" \
+              "${SIGNER_FILE}" \
+              --clobber \
+              -R "${REPO}"
+          else
+            gh release create "${TAG}" \
+              "${APK_FILE}" \
+              "${SHA_FILE}" \
+              "${SIGNER_FILE}" \
+              --target "${SHA}" \
+              --prerelease \
+              --title "Personal APK ${TAG}" \
+              --notes "${NOTES}" \
+              -R "${REPO}"
+          fi

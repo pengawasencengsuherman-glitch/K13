@@ -1,0 +1,50 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    groups:
+      toolchain:
+        patterns:
+          - "com.android.application"
+          - "org.jetbrains.kotlin.plugin.compose"
+          - "com.google.devtools.ksp"
+        update-types:
+          - "patch"
+      compose-androidx-ui:
+        patterns:
+          - "androidx.compose:*"
+          - "androidx.core:*"
+          - "androidx.activity:*"
+          - "androidx.lifecycle:*"
+          - "androidx.navigation:*"
+        update-types:
+          - "minor"
+          - "patch"
+      room:
+        patterns:
+          - "androidx.room:*"
+        update-types:
+          - "minor"
+          - "patch"
+      networking-utilities:
+        patterns:
+          - "com.squareup.okhttp3:*"
+          - "com.squareup.retrofit2:*"
+          - "org.jetbrains.kotlinx:*"
+          - "org.robolectric:*"
+          - "com.google.android.gms:*"
+        update-types:
+          - "minor"
+          - "patch"

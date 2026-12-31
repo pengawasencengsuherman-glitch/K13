@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- statusBarColor and navigationBarColor are deprecated on API 35+ (edge-to-edge overrides them); kept as legacy fallback for older APIs. -->
+    <style name="Theme.GoldNoteXau" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">#07090D</item>
+        <item name="android:statusBarColor">#07090D</item>
+        <item name="android:navigationBarColor">#0B0F16</item>
+    </style>
+</resources>
