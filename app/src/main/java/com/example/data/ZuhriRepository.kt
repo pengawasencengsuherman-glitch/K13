@@ -1378,6 +1378,7 @@ class ZuhriRepository(
                 confluence.isEligibleForLiveAlert(minReq) &&
                 hasBacktestedVoter &&
                 globalSafety.isSafeForConfluenceAlert &&
+                activeRegime != MarketRegime.TRANSITION &&
                 pairKey != null &&
                 pairKey != lastNotifiedConfluenceKey &&
                 dirCooldownPassed
@@ -1598,7 +1599,13 @@ class ZuhriRepository(
                 metaEdge.verdict == com.example.core.MetaEdgeVerdict.STRONG_BUY ||
                     metaEdge.verdict == com.example.core.MetaEdgeVerdict.STRONG_SELL
                 )
-            if (isMetaStrong && globalSafety.isSafeForConfluenceAlert && activeRegime != MarketRegime.TRANSITION) {
+            val metaConflictsWithConfluence =
+                confluence.status == com.example.core.ConfluenceStatus.CONFLICT ||
+                    (confluence.status == com.example.core.ConfluenceStatus.CONFLUENCE_BUY &&
+                        metaEdge.verdict == com.example.core.MetaEdgeVerdict.STRONG_SELL) ||
+                    (confluence.status == com.example.core.ConfluenceStatus.CONFLUENCE_SELL &&
+                        metaEdge.verdict == com.example.core.MetaEdgeVerdict.STRONG_BUY)
+            if (isMetaStrong && !metaConflictsWithConfluence && globalSafety.isSafeForConfluenceAlert && activeRegime != MarketRegime.TRANSITION) {
                 val metaKey = "${metaEdge.timestampMs}:${metaEdge.verdict.name}"
                 val metaCooldownOk = metaEdge.direction != lastMetaStrongDir || (nowMs - lastMetaStrongAlertAtMs) >= 30L * 60_000L
                 if (metaKey != lastNotifiedMetaStrongKey && metaCooldownOk) {
