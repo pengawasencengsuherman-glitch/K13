@@ -807,6 +807,50 @@ private fun ObsidianLiveDecisionCard(
         snapshot.calendarStatus == MarketGuards.CalendarStatus.FRESH &&
         snapshot.gate.passed
 
+    val wibCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Jakarta"))
+    val wibMins = wibCal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + wibCal.get(java.util.Calendar.MINUTE)
+    val isGoldenHour = sesiOk && (wibMins in (14 * 60)..(17 * 60) || wibMins in (19 * 60 + 30)..(23 * 60))
+    val sessionBadge = when {
+        !sesiOk -> "SEPI"
+        isGoldenHour -> "JAM EMAS"
+        else -> "WASPADA"
+    }
+    val sessionBadgeColor = when (sessionBadge) {
+        "JAM EMAS" -> EmeraldBuy
+        "WASPADA" -> AmberGate
+        else -> SlateMuted
+    }
+    val sweepLabel: String? = if (snapshot.candlesM15.size >= 21) {
+        val m15 = snapshot.candlesM15
+        val last = m15.last()
+        val prior = m15.subList(kotlin.math.max(0, m15.size - 21), m15.size - 1)
+        val pHigh = prior.maxOf { it.high }
+        val pLow = prior.minOf { it.low }
+        val body = kotlin.math.abs(last.close - last.open).coerceAtLeast(0.05)
+        val upWick = last.high - kotlin.math.max(last.open, last.close)
+        val dnWick = kotlin.math.min(last.open, last.close) - last.low
+        when {
+            last.high >= pHigh && last.close < pHigh && upWick >= body * 1.8 -> "SWEEP ATAS"
+            last.low <= pLow && last.close > pLow && dnWick >= body * 1.8 -> "SWEEP BAWAH"
+            else -> null
+        }
+    } else null
+    val htfAligned = (actionLabel == "BUY" && snapshot.indicators.htfBias == "BULLISH") ||
+        (actionLabel == "SELL" && snapshot.indicators.htfBias == "BEARISH")
+    val confConflict = snapshot.confluence.status == com.example.core.ConfluenceStatus.CONFLICT
+    val gradeLabel = when {
+        isHold || !dataOk || !remOk || confConflict -> "SKIP"
+        isGoldenHour && htfAligned && snapshot.confluence.agreementCount >= 3 && sweepLabel == null -> "A+"
+        htfAligned && snapshot.confluence.agreementCount >= 2 && sweepLabel == null -> "A"
+        else -> "B"
+    }
+    val gradeColor = when (gradeLabel) {
+        "A+" -> EmeraldBuy
+        "A" -> EmeraldBuy
+        "B" -> AmberGate
+        else -> SlateMuted
+    }
+
     val holdReason = when {
         !hasQuote -> "Menunggu harga live dari server..."
         snapshot.dataQualityReasons.isNotEmpty() -> snapshot.dataQualityReasons.first().take(90)
@@ -859,6 +903,50 @@ private fun ObsidianLiveDecisionCard(
                         color = InkSecondary,
                         maxLines = 2
                     )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = ElevatedGraphite,
+                        border = BorderStroke(1.dp, gradeColor.copy(alpha = 0.65f))
+                    ) {
+                        Text(
+                            text = "GRADE $gradeLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = gradeColor,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = ElevatedGraphite,
+                        border = BorderStroke(1.dp, sessionBadgeColor.copy(alpha = 0.65f))
+                    ) {
+                        Text(
+                            text = sessionBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = sessionBadgeColor,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (sweepLabel != null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = AmberDim.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, AmberGate.copy(alpha = 0.75f))
+                        ) {
+                            Text(
+                                text = "⚠ $sweepLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberGate,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
             }
             Surface(
