@@ -29,6 +29,8 @@ class SignalNotifier(private val context: Context) {
         const val CHANNEL_STATUS = "zuhri_status_24_5"
         const val CHANNEL_SIGNAL = "zuhri_signal_alerts"
         const val CHANNEL_CONFLUENCE = "zuhri_dual_confluence"
+        const val CHANNEL_PRE_ALERT = "zuhri_pre_alert"
+        const val CHANNEL_URGENT_MGMT = "zuhri_urgent_mgmt"
         const val NOTIFICATION_ID_STATUS = 3001
         private val signalNotifCounter = AtomicInteger(0)
 
@@ -76,9 +78,29 @@ class SignalNotifier(private val context: Context) {
                 lightColor = 0xFFE5B54D.toInt()
             }
 
+            val preAlertChannel = android.app.NotificationChannel(
+                CHANNEL_PRE_ALERT,
+                "Pre-Alert Siap-Siap",
+                android.app.NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Peringatan awal lembut sebelum sinyal matang (getar 1x pendek)."
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 140)
+            }
+            val urgentMgmtChannel = android.app.NotificationChannel(
+                CHANNEL_URGENT_MGMT,
+                "Manajemen Posisi (BE / TP1 / SL)",
+                android.app.NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Pengingat tegas untuk geser SL ke BE, TP1, dan SL."
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 120, 80, 120, 80, 120)
+            }
             manager.createNotificationChannel(statusChannel)
             manager.createNotificationChannel(signalChannel)
             manager.createNotificationChannel(confluenceChannel)
+            manager.createNotificationChannel(preAlertChannel)
+            manager.createNotificationChannel(urgentMgmtChannel)
         }
     }
 
@@ -298,12 +320,26 @@ class SignalNotifier(private val context: Context) {
 
     fun notifyTradeMilestone(title: String, detail: String) {
         if (!canPostNotifications()) return
-        val notif = NotificationCompat.Builder(context, CHANNEL_SIGNAL)
+        val notif = NotificationCompat.Builder(context, CHANNEL_URGENT_MGMT)
             .setSmallIcon(R.drawable.ic_stat_gold)
             .setColor(0xFFE5B54D.toInt())
             .setContentTitle(title)
             .setContentText(detail)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(launchPendingIntent())
+            .build()
+        safeNotify(nextNotifId(), notif)
+    }
+
+    fun notifyPreAlert(title: String, detail: String) {
+        if (!canPostNotifications()) return
+        val notif = NotificationCompat.Builder(context, CHANNEL_PRE_ALERT)
+            .setSmallIcon(R.drawable.ic_stat_gold)
+            .setColor(0xFFE5B54D.toInt())
+            .setContentTitle(title)
+            .setContentText(detail)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(launchPendingIntent())
             .build()

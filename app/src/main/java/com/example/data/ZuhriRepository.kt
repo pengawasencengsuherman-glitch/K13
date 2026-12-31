@@ -97,6 +97,8 @@ class ZuhriRepository(
     private val recomputeMutex = Mutex()
     private val isBootstrapping = AtomicBoolean(false)
     private val isRefreshing = AtomicBoolean(false)
+    @Volatile
+    private var lastPreAlertAtMs: Long = 0L
 
     private val _snapshot = MutableStateFlow(EngineSnapshot())
     val snapshot: StateFlow<EngineSnapshot> = _snapshot.asStateFlow()
@@ -1647,6 +1649,26 @@ class ZuhriRepository(
             }
 
             // Real-time +1.0R BE / TP1 / SL milestone alert (fresh quote only; respects Quiet Hours for voice!)
+            // Tahap 2: Pre-Alert "SIAP-SIAP" (maks 1x per 30 mnt) saat rezim 2/3 & data aman
+            val preQuote = effectiveQuote
+            if (config.notifyOnConfluence &&
+                !isQuietNow &&
+                activeRegime == MarketRegime.TRANSITION &&
+                pendingRegimeStreak >= 2 &&
+                globalSafety.isSafeForConfluenceAlert &&
+                preQuote != null &&
+                (indicators.htfBias == "BULLISH" || indicators.htfBias == "BEARISH") &&
+                (nowMs - lastPreAlertAtMs) >= 30L * 60_000L
+            ) {
+                lastPreAlertAtMs = nowMs
+                val dirHint = if (indicators.htfBias == "BULLISH") "BUY" else "SELL"
+                val shownPrice = String.format(Locale.US, "%.2f", preQuote.mid + config.brokerPriceOffsetUsd)
+                notifier.notifyPreAlert(
+                    "SIAP-SIAP · Setup $dirHint (${pendingRegimeStreak}/3)",
+                    "Rezim hampir terkunci (${indicators.htfBias}). Siapkan MT5 & cek spread riil di harga $$shownPrice."
+                )
+            }
+
             if (handleActiveSignalMilestoneAlerts(activeSig, effectiveQuote, staleSec, maxStaleAllowedSec, config, isQuietNow)) {
                 runtimeDirty = true
             }
