@@ -1,0 +1,37 @@
+name: Telegram XAU Monitor (Free 24/5)
+
+on:
+  schedule:
+    # Setiap 15 menit jam aktif emas (06:00-17:00 UTC = 13:00-00:00 WIB), Senin-Jumat
+    - cron: "*/15 6-17 * * 1-5"
+    # Rapor mingguan setelah penutupan NY Jumat (Sabtu 04:05 WIB)
+    - cron: "5 21 * * 5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Mode jalankan (manual / weekly / signal)"
+        required: false
+        default: "manual"
+
+permissions:
+  contents: read
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run XAU Telegram Monitor & Weekly Recap
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MONITOR_MODE: >-
+            ${{
+              github.event_name == 'workflow_dispatch' && inputs.mode ||
+              (github.event.schedule == '5 21 * * 5' && 'weekly' || 'signal')
+            }}
+        run: python3 scripts/telegram_xau_monitor.py
