@@ -197,6 +197,8 @@ fun LiveScreen(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isTwoColumn = maxWidth >= 720.dp
 
+    var showAdvancedDetails by rememberSaveable { mutableStateOf(false) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -212,11 +214,13 @@ fun LiveScreen(
         }
 
         // 0b. Compact 1-line Validation/Calibration/Sync Audit Bar -> tap opens Engine detail
-        item {
-            SyncAuditCompactBar(
-                audit = snapshot.syncAudit,
-                onClickDetail = onOpenEngineTab
-            )
+        if (showAdvancedDetails) {
+            item {
+                SyncAuditCompactBar(
+                    audit = snapshot.syncAudit,
+                    onClickDetail = onOpenEngineTab
+                )
+            }
         }
 
         // 1. Live Hero Quote Card
@@ -237,12 +241,14 @@ fun LiveScreen(
         }
 
         // 1.1 AURA-XAU Meta-Edge 4-Axis Institutional Cockpit
-        item {
-            AurumMetaCockpitCard(
-                meta = snapshot.metaEdge,
-                brokerPriceOffsetUsd = activePriceOffset,
-                compactMode = true
-            )
+        if (showAdvancedDetails) {
+            item {
+                AurumMetaCockpitCard(
+                    meta = snapshot.metaEdge,
+                    brokerPriceOffsetUsd = activePriceOffset,
+                    compactMode = true
+                )
+            }
         }
 
         // 1a. Fail-Closed News Calendar Refresh Banner (when STALE or UNKNOWN)
@@ -447,7 +453,7 @@ fun LiveScreen(
 
         // 3. Interactive Candlestick Chart with Inline Price Pills
         item {
-            var showKeyLevels by rememberSaveable { mutableStateOf(true) }
+            var showKeyLevels by rememberSaveable { mutableStateOf(false) }
             TerminalCard(contentPadding = 12) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
@@ -591,6 +597,35 @@ fun LiveScreen(
             }
         }
 
+        item {
+            TerminalCard(contentPadding = 12) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAdvancedDetails = !showAdvancedDetails },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (showAdvancedDetails) {
+                            "Sembunyikan Detail Teknis"
+                        } else {
+                            "Tampilkan Detail Teknis (Audit, Meta-Edge, Makro & Rezim)"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = InkPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = if (showAdvancedDetails) "▴" else "▾",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = InkSecondary
+                    )
+                }
+            }
+        }
+
+        if (showAdvancedDetails) {
         // 4. Regime & Stress Quick Strip
         item {
             TerminalCard {
@@ -661,6 +696,8 @@ fun LiveScreen(
                     auditLogs = auditLogs
                 )
             }
+        }
+
         }
 
         item { Spacer(modifier = Modifier.height(8.dp)) }
