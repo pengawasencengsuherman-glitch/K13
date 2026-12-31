@@ -13,7 +13,7 @@ data class Candle(
 )
 
 enum class ChartTimeframe(val label: String, val yahooInterval: String, val binanceInterval: String, val yahooRange: String) {
-    M5("M5", "5m", "5m", "1d"),
+    M5("M5", "5m", "1mo", "1d"),
     M15("M15", "15m", "15m", "5d"),
     H1("H1", "1h", "1h", "6mo")
 }
