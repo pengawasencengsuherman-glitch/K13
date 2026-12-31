@@ -146,6 +146,9 @@ class ZuhriRepository(
     private var lastNotifiedMetaStrongKey: String? = null
     private var lastMetaStrongAlertAtMs: Long = 0L
     private var lastMetaStrongDir: com.example.core.ApexDirection? = null
+    private var lastMetaEdgeSignal: com.example.core.AurumMetaSignal? = null
+    private var lastMetaEdgeKey: String = ""
+    private var lastMetaEdgeEvalMs: Long = 0L
     private val deviationTracker = com.example.core.OrthogonalDeviationTracker()
     private var lastEngineEvalBasisOffset = 0.0
     private var lastEngineEvalMacroTs = 0L
@@ -334,10 +337,11 @@ class ZuhriRepository(
             while (isActive) {
                 val now = System.currentTimeMillis()
                 val session = MarketSessionClock.currentSession(now)
+                val inForeground = RuntimeStabilityGuard.isAppInForeground
                 val pollMs = if (session == MarketSession.WEEKEND_STANDBY) {
-                    30_000L
+                    if (inForeground) 30_000L else 60_000L
                 } else {
-                    (currentConfig.pollingIntervalSec.coerceIn(2, 30)) * 1000L
+                    effectivePollIntervalSec(currentConfig) * 1000L
                 }
 
                 try {
@@ -717,16 +721,26 @@ class ZuhriRepository(
         acceptedM15?.let { freshM15 ->
             if (warmupM15Cache.isNotEmpty()) {
                 if (BasisCalibrator.shouldMergeWarmupCache(warmupM15Source, newM15Source)) {
-                    val mergedM15 = (warmupM15Cache + freshM15)
-                        .associateBy { it.timestampMs }
-                        .values
-                        .sortedBy { it.timestampMs }
-                        .takeLast(2500)
-                    warmupM15Cache = mergedM15
-                    if (nowPersist - lastM15CachePersistMs >= 30L * 60_000L) {
-                        lastM15CachePersistMs = nowPersist
-                        ZuhriRepositoryHelpers.saveWarmupCacheToDisk(cacheDir, "warmup_m15_cache.json", mergedM15)
-                        ZuhriRepositoryHelpers.writeCacheSourceSidecar(cacheDir, "warmup_m15_cache.source", warmupM15Source)
+                    val lastCachedM15 = warmupM15Cache.lastOrNull()
+                    val lastFreshM15 = freshM15.lastOrNull()
+                    val m15Changed = lastFreshM15 != null && (
+                        warmupM15Cache.size < 150 ||
+                            lastCachedM15 == null ||
+                            lastFreshM15.timestampMs > lastCachedM15.timestampMs ||
+                            lastFreshM15.close != lastCachedM15.close
+                        )
+                    if (m15Changed) {
+                        val mergedM15 = (warmupM15Cache + freshM15)
+                            .associateBy { it.timestampMs }
+                            .values
+                            .sortedBy { it.timestampMs }
+                            .takeLast(2500)
+                        warmupM15Cache = mergedM15
+                        if (nowPersist - lastM15CachePersistMs >= 30L * 60_000L) {
+                            lastM15CachePersistMs = nowPersist
+                            ZuhriRepositoryHelpers.saveWarmupCacheToDisk(cacheDir, "warmup_m15_cache.json", mergedM15)
+                            ZuhriRepositoryHelpers.writeCacheSourceSidecar(cacheDir, "warmup_m15_cache.source", warmupM15Source)
+                        }
                     }
                 } else if (nowPersist - lastM15CachePersistMs >= 10L * 60_000L) {
                     lastM15CachePersistMs = nowPersist
@@ -741,16 +755,26 @@ class ZuhriRepository(
         acceptedH1?.let { freshH1 ->
             if (warmupH1Cache.isNotEmpty()) {
                 if (BasisCalibrator.shouldMergeWarmupCache(warmupH1Source, newH1Source)) {
-                    val mergedH1 = (warmupH1Cache + freshH1)
-                        .associateBy { it.timestampMs }
-                        .values
-                        .sortedBy { it.timestampMs }
-                        .takeLast(6000)
-                    warmupH1Cache = mergedH1
-                    if (nowPersist - lastH1CachePersistMs >= 30L * 60_000L) {
-                        lastH1CachePersistMs = nowPersist
-                        ZuhriRepositoryHelpers.saveWarmupCacheToDisk(cacheDir, "warmup_h1_cache.json", mergedH1)
-                        ZuhriRepositoryHelpers.writeCacheSourceSidecar(cacheDir, "warmup_h1_cache.source", warmupH1Source)
+                    val lastCachedH1 = warmupH1Cache.lastOrNull()
+                    val lastFreshH1 = freshH1.lastOrNull()
+                    val h1Changed = lastFreshH1 != null && (
+                        warmupH1Cache.size < 250 ||
+                            lastCachedH1 == null ||
+                            lastFreshH1.timestampMs > lastCachedH1.timestampMs ||
+                            lastFreshH1.close != lastCachedH1.close
+                        )
+                    if (h1Changed) {
+                        val mergedH1 = (warmupH1Cache + freshH1)
+                            .associateBy { it.timestampMs }
+                            .values
+                            .sortedBy { it.timestampMs }
+                            .takeLast(6000)
+                        warmupH1Cache = mergedH1
+                        if (nowPersist - lastH1CachePersistMs >= 30L * 60_000L) {
+                            lastH1CachePersistMs = nowPersist
+                            ZuhriRepositoryHelpers.saveWarmupCacheToDisk(cacheDir, "warmup_h1_cache.json", mergedH1)
+                            ZuhriRepositoryHelpers.writeCacheSourceSidecar(cacheDir, "warmup_h1_cache.source", warmupH1Source)
+                        }
                     }
                 } else if (nowPersist - lastH1CachePersistMs >= 10L * 60_000L) {
                     lastH1CachePersistMs = nowPersist
@@ -1025,7 +1049,8 @@ class ZuhriRepository(
 
             val sourceSwitchBlocked = lastSourceSwitchMs > 0L && (nowMs - lastSourceSwitchMs) in 0L until 60_000L
             val activeSourceSwitchNote = if (sourceSwitchBlocked) lastSourceSwitchNote else null
-            val maxStaleAllowedSec = ZfCoreEngine.maxAllowedStaleTickSec(config.pollingIntervalSec)
+            val effectivePollSec = effectivePollIntervalSec(config)
+            val maxStaleAllowedSec = ZfCoreEngine.maxAllowedStaleTickSec(effectivePollSec)
             val dataQuality = MarketGuards.evaluateDataQuality(
                 candlesM15 = evalM15,
                 m5Source = m5Source,
@@ -1069,7 +1094,7 @@ class ZuhriRepository(
                 ntpDriftMs = marketClient.lastClockDriftMs,
                 stress = stress,
                 isWarmup = isWarmup,
-                pollingIntervalSec = config.pollingIntervalSec,
+                pollingIntervalSec = effectivePollSec,
                 calendarStatus = newsSafety.status,
                 hasClockSync = marketClient.hasClockSync,
                 dataQualityReasons = dataQuality.blockingReasons
@@ -1116,13 +1141,15 @@ class ZuhriRepository(
             val computedKeyLevels = indBundle.keyLevels
             val extraCostPerOz = config.slippageBufferUsd + config.commissionRtPerLot / config.contractSizeOz.coerceAtLeast(1.0)
             val currentMid = quoteForEngines?.mid ?: evalM15.lastOrNull()?.close ?: 0.0
+            val inForeground = RuntimeStabilityGuard.isAppInForeground
+            val companionMaxAgeMs = if (inForeground) 30_000L else 60_000L
             val shouldEvalCompanions = lastEngineEvalBarTs == 0L ||
                 isNewM15Bar ||
                 researchShadowState.cachedTournamentSignals.isEmpty() ||
                 freshMacro.updatedAtMs != lastEngineEvalMacroTs ||
                 abs(calM15.offsetUsd - lastEngineEvalBasisOffset) >= 0.50 ||
-                abs(currentMid - lastEngineEvalMid) >= 0.75 ||
-                (nowMs - lastEngineEvalAtMs) >= 30_000L
+                (inForeground && abs(currentMid - lastEngineEvalMid) >= 0.75) ||
+                (nowMs - lastEngineEvalAtMs) >= companionMaxAgeMs
 
             // Evaluate 11 new orthogonal engines + Orthogonal V2 (7) & Academic V3 (3) + H1 Core-4
             val researchOut = ZuhriShadowCoordinator.evaluateResearchShadow(
@@ -1267,7 +1294,7 @@ class ZuhriRepository(
                     if (insertedV2 != null) {
                         lastNotifiedResearchKey = researchOut.notifyKey
                         if (insertedV2 != -1L) {
-                            entryEquityMap[v2Key] = config.equityUsd
+                            putBounded(entryEquityMap, v2Key, config.equityUsd)
                             if (activeShadows.size < 3 && activeShadows.none { it.key == v2Key }) {
                                 activeShadows.add(
                                     ShadowPositionRecord(
@@ -1458,32 +1485,47 @@ class ZuhriRepository(
                 stableBarsSinceCooldown = stableBarsAfterCooldown,
                 lastUpdatedMs = nowMs
             )
-            val metaEdge = runCatching {
-                com.example.core.AurumMetaEdgeEngine.evaluate(
-                    candlesH1 = closedH1,
-                    quote = effectiveQuote,
-                    session = session,
-                    globalSafety = globalSafety,
-                    spreadUsd = effectiveSpread,
-                    slippageUsd = config.slippageBufferUsd,
-                    commissionPerOzUsd = config.commissionRtPerLot / config.contractSizeOz.coerceAtLeast(1.0),
-                    dailySwapUsdPerOz = if (config.isSwapFree) 0.0 else config.dailySwapUsdPerOz,
-                    tournamentSignals = tournamentSignals,
-                    orthogonalV2Signals = v2Signals,
-                    academicV3Signals = v3Signals,
-                    h1CoreVerdict = h1CoreVerdict,
-                    baseRiskPct = config.baseRiskPct,
-                    sampleTradesCount = soloClosedTotal,
-                    isPaxgFailover = effectiveQuote?.source == com.example.core.FeedSource.BINANCE_PAXG
-                )
-            }.getOrElse {
-                com.example.core.AurumMetaSignal(
-                    timestampMs = closedH1.lastOrNull()?.timestampMs ?: nowMs,
-                    ready = false,
-                    barsUsed = closedH1.size,
-                    verdict = com.example.core.MetaEdgeVerdict.WAIT_NEUTRAL,
-                    rationale = "Meta-Edge diisolasi sementara (${it.javaClass.simpleName})."
-                )
+            val isPaxgNow = effectiveQuote?.source == com.example.core.FeedSource.BINANCE_PAXG
+            val tActCount = tournamentSignals.count { it.isActionable }
+            val v2ActCount = v2Signals.count { it.isActionable }
+            val v3ActCount = v3Signals.count { it.isActionable }
+            val metaCacheKey = "${closedH1.lastOrNull()?.timestampMs ?: 0L}|$session|${globalSafety.isSafeForConfluenceAlert}|${h1CoreVerdict.direction}|$tActCount|$v2ActCount|$v3ActCount|$soloClosedTotal|$isPaxgNow|${Math.round(effectiveSpread * 100.0)}|${Math.round(config.baseRiskPct * 100.0)}|${config.isSwapFree}"
+            val metaMaxAgeMs = if (inForeground) 4_000L else 30_000L
+            val cachedMeta = lastMetaEdgeSignal
+            val metaEdge = if (!isNewM15Bar && cachedMeta != null && metaCacheKey == lastMetaEdgeKey && (nowMs - lastMetaEdgeEvalMs) < metaMaxAgeMs) {
+                cachedMeta
+            } else {
+                runCatching {
+                    com.example.core.AurumMetaEdgeEngine.evaluate(
+                        candlesH1 = closedH1,
+                        quote = effectiveQuote,
+                        session = session,
+                        globalSafety = globalSafety,
+                        spreadUsd = effectiveSpread,
+                        slippageUsd = config.slippageBufferUsd,
+                        commissionPerOzUsd = config.commissionRtPerLot / config.contractSizeOz.coerceAtLeast(1.0),
+                        dailySwapUsdPerOz = if (config.isSwapFree) 0.0 else config.dailySwapUsdPerOz,
+                        tournamentSignals = tournamentSignals,
+                        orthogonalV2Signals = v2Signals,
+                        academicV3Signals = v3Signals,
+                        h1CoreVerdict = h1CoreVerdict,
+                        baseRiskPct = config.baseRiskPct,
+                        sampleTradesCount = soloClosedTotal,
+                        isPaxgFailover = isPaxgNow
+                    )
+                }.getOrElse {
+                    com.example.core.AurumMetaSignal(
+                        timestampMs = closedH1.lastOrNull()?.timestampMs ?: nowMs,
+                        ready = false,
+                        barsUsed = closedH1.size,
+                        verdict = com.example.core.MetaEdgeVerdict.WAIT_NEUTRAL,
+                        rationale = "Meta-Edge diisolasi sementara (${it.javaClass.simpleName})."
+                    )
+                }.also {
+                    lastMetaEdgeSignal = it
+                    lastMetaEdgeKey = metaCacheKey
+                    lastMetaEdgeEvalMs = nowMs
+                }
             }
             val withMetaDraft = updatedPre.copy(metaEdge = metaEdge)
             val withMeta = withMetaDraft.copy(
@@ -1554,7 +1596,8 @@ class ZuhriRepository(
             lastComputeDurationMs = ((System.nanoTime() - computeStartNs) / 1_000_000L).coerceAtLeast(0L)
 
             // Automatic live/catch-up outcome resolver for open archived signals (strictly closed M15 bars!)
-            if (isNewM15Bar || nowMs - lastAutoResolveCheckMs >= 5_000L) {
+            val resolveIntervalMs = if (inForeground) 5_000L else 20_000L
+            if (isNewM15Bar || nowMs - lastAutoResolveCheckMs >= resolveIntervalMs) {
                 lastAutoResolveCheckMs = nowMs
                 val openEntities = withContext(Dispatchers.IO) {
                     database.signalDao().getOpenSignals()
@@ -1574,7 +1617,7 @@ class ZuhriRepository(
                         maxStaleSec = maxStaleAllowedSec
                     ) ?: continue
                     if (res.reason == "BE_ARMED") {
-                        if (beProtectedKeys.add(sig.idempotencyKey)) {
+                        if (addBoundedKey(beProtectedKeys, sig.idempotencyKey)) {
                             beChanged = true
                             logAudit("INFO", "Otomatis +1.0R -> BE Siap", "Sinyal ${sig.playbook.code} ${sig.direction.label} dilindungi di titik modal.")
                         }
@@ -1591,8 +1634,9 @@ class ZuhriRepository(
             }
 
             // Throttle status bar notification
+            val statusThrottleMs = if (inForeground) 10_000L else 30_000L
             val statusStateKey = "${updated.systemState}|${updated.activeSignal?.idempotencyKey}|${updated.confluence.status}|${updated.confluence.agreementCount}"
-            if (config.serviceEnabled && (nowMs - lastStatusNotifMs >= 10_000L || statusStateKey != lastStatusStateKey)) {
+            if (config.serviceEnabled && (nowMs - lastStatusNotifMs >= statusThrottleMs || statusStateKey != lastStatusStateKey)) {
                 lastStatusNotifMs = nowMs
                 lastStatusStateKey = statusStateKey
                 notifier.updateStatus(updated, config.brokerPriceOffsetUsd)
@@ -1788,7 +1832,7 @@ class ZuhriRepository(
             }
             val finalDelta = computedDelta
             if (finalDelta != null && (!finalDelta.skippedZeroLot || prevApplied != 0.0)) {
-                appliedPnlMap[signal.idempotencyKey] = finalDelta.newAppliedPnlUsd
+                putBounded(appliedPnlMap, signal.idempotencyKey, finalDelta.newAppliedPnlUsd)
                 persistRuntimeStateLocked()
                 if (shouldTriggerCooldown) {
                     triggerCooldown(45, "3 kekalahan beruntun dalam satu sesi (Bab 7.2).", resetConsecutiveLosses = true)
@@ -2148,5 +2192,31 @@ class ZuhriRepository(
             notifier.speakTradeMilestone(decision.speechId, decision.speechEn)
         }
         return true
+    }
+
+    private fun effectivePollIntervalSec(config: EngineConfig): Int {
+        val base = config.pollingIntervalSec.coerceIn(2, 30)
+        return if (RuntimeStabilityGuard.isAppInForeground) base else maxOf(base, 15)
+    }
+
+    private fun <V> putBounded(map: LinkedHashMap<String, V>, key: String, value: V, maxEntries: Int = 500) {
+        map[key] = value
+        val iter = map.entries.iterator()
+        while (map.size > maxEntries && iter.hasNext()) {
+            iter.next()
+            iter.remove()
+        }
+    }
+
+    private fun addBoundedKey(set: MutableSet<String>, key: String, maxEntries: Int = 500): Boolean {
+        val added = set.add(key)
+        if (added && set.size > maxEntries) {
+            val iter = set.iterator()
+            while (set.size > maxEntries && iter.hasNext()) {
+                iter.next()
+                iter.remove()
+            }
+        }
+        return added
     }
 }

@@ -39,6 +39,8 @@ import kotlin.math.abs
  */
 internal object ZuhriShadowCoordinator {
 
+    private const val LIVE_RESEARCH_H1_WINDOW = 420
+
     data class ResearchH1CacheKey(
         val warmupSize: Int,
         val warmupLastTs: Long,
@@ -137,7 +139,8 @@ internal object ZuhriShadowCoordinator {
             state.cachedResearchH1Merged
         } else {
             val researchH1Raw = if (warmupH1Cache.size > h1.size) {
-                (warmupH1Cache + h1).associateBy { it.timestampMs }.values.sortedBy { it.timestampMs }
+                val tailWarmup = warmupH1Cache.takeLast(LIVE_RESEARCH_H1_WINDOW + 30)
+                (tailWarmup + h1).associateBy { it.timestampMs }.values.sortedBy { it.timestampMs }
             } else h1
             val alignedH1Research = BasisCalibrator.alignTimeframeForSource(
                 candles = researchH1Raw,
@@ -148,10 +151,12 @@ internal object ZuhriShadowCoordinator {
                 spotQuote = quote,
                 anchorHasCandles = true
             )
-            BasisCalibrator.closedBarsOnly(alignedH1Research, 60L * 60_000L, nowMs).also {
-                state.cachedResearchH1Key = rhKey
-                state.cachedResearchH1Merged = it
-            }
+            BasisCalibrator.closedBarsOnly(alignedH1Research, 60L * 60_000L, nowMs)
+                .takeLast(LIVE_RESEARCH_H1_WINDOW)
+                .also {
+                    state.cachedResearchH1Key = rhKey
+                    state.cachedResearchH1Merged = it
+                }
         }
         val spread = if (effectiveSpread.isFinite()) effectiveSpread.coerceAtLeast(0.10) else 0.25
         val comm = config.commissionRtPerLot / config.contractSizeOz.coerceAtLeast(1.0)

@@ -32,7 +32,7 @@ class ZuhriSignalService : Service() {
         const val ACTION_WATCHDOG_TICK = "com.example.action.WATCHDOG_ZUHRI_24_5"
         const val ACTION_STOP = "com.example.action.STOP_ZUHRI_24_5"
         private const val WAKELOCK_TAG = "ZuhriXau:SignalFetch"
-        private const val ACTIVE_WAKELOCK_TIMEOUT_MS = 15_000L
+        private const val ACTIVE_WAKELOCK_TIMEOUT_MS = 6_000L
         private const val WEEKEND_WAKELOCK_TIMEOUT_MS = 5_000L
         private const val RESTART_REQUEST_CODE = 4205
         private const val ACTIVE_WATCHDOG_MS = 9L * 60_000L
