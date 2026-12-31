@@ -131,6 +131,7 @@ class ZuhriRepository(
     private var lastMilestoneBeKey: String? = null
     private var lastStatusNotifMs: Long = 0L
     private var lastStatusStateKey: String = ""
+    private var lastFeedStaleAlertMs: Long = 0L
     private val rollingSpreadSamples = ArrayDeque<Double>()
     private val rangingZDriftSamples = ArrayDeque<Double>()
     private val badTickFilter = BadTickFilter()
@@ -1341,7 +1342,8 @@ class ZuhriRepository(
                 tournamentSignals = tournamentSignals
             )
             var runtimeDirty = isNewM15Bar
-            if (confluence.isEligibleForLiveAlert(minReq) &&
+            if (config.allowArenaLiveAlerts &&
+                confluence.isEligibleForLiveAlert(minReq) &&
                 hasBacktestedVoter &&
                 globalSafety.isSafeForConfluenceAlert &&
                 pairKey != null &&
@@ -1640,6 +1642,21 @@ class ZuhriRepository(
                 lastStatusNotifMs = nowMs
                 lastStatusStateKey = statusStateKey
                 notifier.updateStatus(updated, config.brokerPriceOffsetUsd)
+            }
+
+            // Feed-stale / disconnected alarm (>10 minutes during active sessions, 30-min cooldown)
+            val isActiveMarketSession = session != MarketSession.WEEKEND_STANDBY &&
+                session != MarketSession.ROLLOVER_BLACKOUT
+            if (config.serviceEnabled && isActiveMarketSession) {
+                if (staleSec < 120.0) {
+                    lastFeedStaleAlertMs = 0L
+                } else if (staleSec >= 600.0 && (lastFeedStaleAlertMs == 0L || nowMs - lastFeedStaleAlertMs >= 30L * 60_000L)) {
+                    lastFeedStaleAlertMs = nowMs
+                    val staleMins = (staleSec / 60.0).toInt().coerceAtLeast(10)
+                    val srcLabel = effectiveQuote?.source?.shortLabel ?: "XAUUSD"
+                    logAudit("GATE", "Alarm Feed Terputus ($staleMins mnt)", "Feed $srcLabel basi ${staleSec.toInt()} detik pada sesi ${session.label}.")
+                    notifier.notifyFeedStaleAlert(staleMins, srcLabel)
+                }
             }
         }
     }

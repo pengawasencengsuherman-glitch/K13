@@ -409,6 +409,26 @@ class SignalNotifier(private val context: Context) {
         voiceSpeaker.speakMetaEdgeStrong(dirWord, meta.edgeScore, meta.confidencePct)
     }
 
+    fun notifyFeedStaleAlert(minutesStale: Int, sourceLabel: String) {
+        if (!canPostNotifications()) return
+        val safeMins = minutesStale.coerceAtLeast(1)
+        val title = "PERINGATAN FEED TERPUTUS ($safeMins mnt)"
+        val body = "Harga $sourceLabel tidak berubah selama $safeMins menit saat sesi aktif. Periksa koneksi internet & bandingkan langsung di MT5."
+        val notif = NotificationCompat.Builder(context, CHANNEL_SIGNAL)
+            .setSmallIcon(R.drawable.ic_stat_gold)
+            .setColor(0xFFF2546B.toInt())
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setVibrate(longArrayOf(0, 250, 120, 250))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setAutoCancel(true)
+            .setContentIntent(launchPendingIntent())
+            .build()
+        safeNotify(nextNotifId(), notif)
+    }
+
     fun shutdown() {
         voiceSpeaker.shutdown()
     }

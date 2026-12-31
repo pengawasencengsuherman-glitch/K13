@@ -85,6 +85,7 @@ class SettingsStore(private val context: Context) {
         val LAST_BACKUP_EXPORT_MS = longPreferencesKey("last_backup_export_ms")
         val BOCPD_SHADOW_STATE_JSON = stringPreferencesKey("bocpd_h_shadow_state_v1")
         val TOURNAMENT_STATE_JSON = stringPreferencesKey("quant_tournament_state_v1")
+        val ALLOW_ARENA_LIVE_ALERTS = booleanPreferencesKey("allow_arena_live_alerts")
     }
 
     private fun finiteDouble(raw: Double?, fallback: Double, min: Double, max: Double): Double {
@@ -134,7 +135,8 @@ class SettingsStore(private val context: Context) {
             manualHaltLocked = p[Keys.MANUAL_HALT_LOCKED] ?: false,
             muteM15V1Alerts = p[Keys.MUTE_M15_V1_ALERTS] ?: true,
             notifyOnRegimeShift = p[Keys.NOTIFY_REGIME_SHIFT] ?: true,
-            voiceOnRegimeShift = p[Keys.VOICE_REGIME_SHIFT] ?: true
+            voiceOnRegimeShift = p[Keys.VOICE_REGIME_SHIFT] ?: true,
+            allowArenaLiveAlerts = p[Keys.ALLOW_ARENA_LIVE_ALERTS] ?: false
         )
     }
 
@@ -186,6 +188,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.MUTE_M15_V1_ALERTS] = next.muteM15V1Alerts
             p[Keys.NOTIFY_REGIME_SHIFT] = next.notifyOnRegimeShift
             p[Keys.VOICE_REGIME_SHIFT] = next.voiceOnRegimeShift
+            p[Keys.ALLOW_ARENA_LIVE_ALERTS] = next.allowArenaLiveAlerts
         }
     }
 

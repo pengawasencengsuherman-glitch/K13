@@ -1,6 +1,7 @@
 package com.example.ui.screens.live
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,10 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.EngineSnapshot
 import com.example.core.FeedSource
 import com.example.core.LiveQuote
@@ -53,6 +57,7 @@ import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
 import com.example.ui.theme.MonoFont
+import com.example.ui.theme.VoidObsidian
 import java.util.Locale
 
 @Composable
@@ -71,19 +76,37 @@ internal fun LiveHeroCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = CarbonSurface,
-        border = BorderStroke(1.dp, BullionGold.copy(alpha = 0.28f))
+        border = BorderStroke(1.dp, BullionGold.copy(alpha = 0.34f)),
+        tonalElevation = 2.dp
     ) {
-        Column(
-            modifier = Modifier
-                .background(
-                    Brush.verticalGradient(
-                        listOf(GoldContainer.copy(alpha = 0.45f), CarbonSurface)
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Image(
+                painter = painterResource(id = R.drawable.img_sovereign_hero_1798692052364),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.72f,
+                modifier = Modifier.matchParentSize()
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                VoidObsidian.copy(alpha = 0.88f),
+                                CarbonSurface.copy(alpha = 0.70f),
+                                CarbonSurface.copy(alpha = 0.38f)
+                            )
+                        )
                     )
-                )
-                .padding(16.dp)
-        ) {
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -353,6 +376,7 @@ internal fun LiveHeroCard(
                     )
                 }
             }
+        }
         }
     }
 }

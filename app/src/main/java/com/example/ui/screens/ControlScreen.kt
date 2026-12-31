@@ -61,6 +61,7 @@ import com.example.ui.screens.control.BackupRestoreResetCard
 import com.example.ui.screens.control.ControlCooldownCard
 import com.example.ui.screens.control.ControlDrawdownCard
 import com.example.ui.screens.control.ControlEconomicCalendarCard
+import com.example.ui.screens.control.ControlMt5CalibrationCard
 import com.example.ui.screens.control.ControlOperationsCard
 import com.example.ui.screens.control.LiveReadinessChecklistCard
 import com.example.ui.screens.control.buildControlCsvExport
@@ -197,6 +198,22 @@ fun ControlScreen(
                 onToggleService = onToggleService,
                 onUpdateConfig = onUpdateConfig,
                 onTestVoiceAlert = onTestVoiceAlert
+            )
+        }
+
+        // 1b. 1-Tap MT5 Bid/Ask Calibration
+        item {
+            ControlMt5CalibrationCard(
+                quote = snapshot.quote,
+                config = config,
+                onApplyCalibration = { priceOff, spreadOff ->
+                    onUpdateConfig {
+                        it.copy(
+                            brokerPriceOffsetUsd = priceOff,
+                            brokerSpreadOffsetUsd = spreadOff
+                        )
+                    }
+                }
             )
         }
 

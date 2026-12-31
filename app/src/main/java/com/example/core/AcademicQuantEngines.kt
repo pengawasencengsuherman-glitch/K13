@@ -1021,10 +1021,18 @@ object AllEnginesRecap {
         val rawRows = ArrayList<BacktestRow>(totalEngineCount)
         val entries = ArrayList<EngineLeaderboardEntry>(totalEngineCount)
 
-        fun addEngine(name: String, group: String, row: BacktestRow, rets: List<Double>, split: DirectionalSplit, explicitTStat: Double? = null) {
+        fun addEngine(
+            name: String,
+            group: String,
+            row: BacktestRow,
+            rets: List<Double>,
+            split: DirectionalSplit,
+            explicitTStat: Double? = null,
+            overrideVerdict: String? = null
+        ) {
             val tStat = explicitTStat ?: computeTStat(rets)
             val dsrPct = AcademicQuantEngines.computeDeflatedSharpePct(rets, numTrials = totalEngineCount, crossSectionalVarSr = varSr)
-            val verdict = classifyVerdict(row.totalTrades, row.totalNetR, row.profitFactor, tStat, dsrPct)
+            val verdict = overrideVerdict ?: classifyVerdict(row.totalTrades, row.totalNetR, row.profitFactor, tStat, dsrPct)
             val safeSplit = if (split.buyTrades + split.sellTrades == row.totalTrades) {
                 split
             } else {
@@ -1087,7 +1095,16 @@ object AllEnginesRecap {
                 timeStops = s.timeStops,
                 expectancyR = s.expectancyR
             )
-            addEngine(s.engineName, "11 Ortogonal", row, emptyList(), DirectionalSplit(buyTrades = s.trades, buyNetR = s.netR, buyPf = s.profitFactor), explicitTStat = s.tStat)
+            val arenaVerdict = if (s.netR <= 0.0) "GUGUR" else null
+            addEngine(
+                s.engineName,
+                "Arena (Riset)",
+                row,
+                emptyList(),
+                DirectionalSplit(buyTrades = s.trades, buyNetR = s.netR, buyPf = s.profitFactor),
+                explicitTStat = s.tStat,
+                overrideVerdict = arenaVerdict
+            )
         }
 
         val sortedEntries = entries.sortedWith(

@@ -346,27 +346,34 @@ private fun BacktestReportDetails(
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
                             color = InkTertiary
                         )
+                        val isArenaResearch = e.group == "Arena (Riset)"
                         Text(
-                            text = String.format(
-                                Locale.US,
-                                "t=%+.2f · DSR %.1f%% · CVaR5 %.2fR",
-                                e.tStat, e.dsrPct, e.cvar5R
-                            ),
+                            text = if (isArenaResearch) {
+                                String.format(Locale.US, "Riset saja (alert OFF) · t=%+.2f", e.tStat)
+                            } else {
+                                String.format(
+                                    Locale.US,
+                                    "t=%+.2f · DSR %.1f%% · CVaR5 %.2fR",
+                                    e.tStat, e.dsrPct, e.cvar5R
+                                )
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                            color = IceCyan
+                            color = if (isArenaResearch) AmberGate else IceCyan
                         )
-                        Text(
-                            text = String.format(
-                                Locale.US,
-                                "B:%d (%+.1fR · PF %.2f) | S:%d (%+.1fR · PF %.2f)",
-                                e.buyTrades, e.buyNetR, e.buyPf,
-                                e.sellTrades, e.sellNetR, e.sellPf
-                            ),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                            color = if (e.buyNetR > 0 && e.sellNetR < 0) AmberGate else InkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (!isArenaResearch) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "B:%d (%+.1fR · PF %.2f) | S:%d (%+.1fR · PF %.2f)",
+                                    e.buyTrades, e.buyNetR, e.buyPf,
+                                    e.sellTrades, e.sellNetR, e.sellPf
+                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                color = if (e.buyNetR > 0 && e.sellNetR < 0) AmberGate else InkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(

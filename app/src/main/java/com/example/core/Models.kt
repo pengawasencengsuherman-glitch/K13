@@ -315,7 +315,8 @@ data class EngineConfig(
     val manualHaltLocked: Boolean = false,
     val muteM15V1Alerts: Boolean = true,
     val notifyOnRegimeShift: Boolean = true,
-    val voiceOnRegimeShift: Boolean = true
+    val voiceOnRegimeShift: Boolean = true,
+    val allowArenaLiveAlerts: Boolean = false
 )
 
 @Immutable
