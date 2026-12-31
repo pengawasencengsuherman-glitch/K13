@@ -450,7 +450,7 @@ class ZuhriRepository(
         marketClient.resetBackoff()
         _snapshot.update { it.copy(isSyncing = true, lastError = null) }
         try {
-            withTimeoutOrNull(12_000L) {
+            withTimeoutOrNull(18_000L) {
                 coroutineScope {
                     val qDef = async {
                         tickQuote()
@@ -1091,7 +1091,7 @@ class ZuhriRepository(
             val sourceSwitchBlocked = lastSourceSwitchMs > 0L && (nowMs - lastSourceSwitchMs) in 0L until 60_000L
             val activeSourceSwitchNote = if (sourceSwitchBlocked) lastSourceSwitchNote else null
             val effectivePollSec = effectivePollIntervalSec(config)
-            val maxStaleAllowedSec = ZfCoreEngine.maxAllowedStaleTickSec(effectivePollSec)
+            val maxStaleAllowedSec = max(ZfCoreEngine.maxAllowedStaleTickSec(effectivePollSec), 45.0)
             val dataQuality = MarketGuards.evaluateDataQuality(
                 candlesM15 = evalM15,
                 m5Source = m5Source,
