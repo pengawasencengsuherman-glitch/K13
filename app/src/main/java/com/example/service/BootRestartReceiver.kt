@@ -37,7 +37,7 @@ class BootRestartReceiver : BroadcastReceiver() {
         val job = SupervisorJob()
         CoroutineScope(Dispatchers.IO + job).launch {
             try {
-                val completed = withTimeoutOrNull(8_000L) {
+                val completed = withTimeoutOrNull(6_000L) {
                     val store = (appContext as? ZuhriApp)?.settingsStore ?: SettingsStore(appContext)
                     val enabled = store.configFlow.first().serviceEnabled
                     AppHealthMonitor.setServiceEnabledMirror(enabled)
@@ -58,7 +58,22 @@ class BootRestartReceiver : BroadcastReceiver() {
                     }
                 }
                 if (completed == null) {
-                    Log.w(TAG, "Timed out waiting for SettingsStore during action=$action; skipped to avoid ANR.")
+                    Log.w(TAG, "Timed out waiting for SettingsStore during action=$action; using mirror fallback.")
+                    if (AppHealthMonitor.isServiceEnabledMirror()) {
+                        if (action == ACTION_WATCHDOG_RESTART) {
+                            if (!ZuhriSignalService.isServiceRunning) {
+                                AppHealthMonitor.recordAutoRestart()
+                            } else {
+                                AppHealthMonitor.recordHeartbeat()
+                            }
+                            ZuhriSignalService.startFromWatchdog(appContext)
+                        } else {
+                            AppHealthMonitor.recordHeartbeat()
+                            ZuhriSignalService.start(appContext)
+                        }
+                    } else {
+                        ZuhriSignalService.cancelWatchdogAlarm(appContext)
+                    }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "Skipped FGS restart for action=$action due to OS restriction or error", t)

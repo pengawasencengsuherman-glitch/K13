@@ -731,11 +731,27 @@ class ZuhriRepository(
                             lastFreshM15.close != lastCachedM15.close
                         )
                     if (m15Changed) {
-                        val mergedM15 = (warmupM15Cache + freshM15)
-                            .associateBy { it.timestampMs }
-                            .values
-                            .sortedBy { it.timestampMs }
-                            .takeLast(2500)
+                        val mergedM15 = if (
+                            warmupM15Cache.size >= 150 &&
+                            lastCachedM15 != null &&
+                            lastFreshM15.timestampMs == lastCachedM15.timestampMs &&
+                            (
+                                freshM15.size == 1 ||
+                                    (
+                                        freshM15.size >= 2 &&
+                                            freshM15[freshM15.lastIndex - 1].timestampMs == warmupM15Cache[warmupM15Cache.lastIndex - 1].timestampMs &&
+                                            freshM15[freshM15.lastIndex - 1].close == warmupM15Cache[warmupM15Cache.lastIndex - 1].close
+                                        )
+                                )
+                        ) {
+                            warmupM15Cache.toMutableList().apply { this[lastIndex] = lastFreshM15 }
+                        } else {
+                            (warmupM15Cache + freshM15)
+                                .associateBy { it.timestampMs }
+                                .values
+                                .sortedBy { it.timestampMs }
+                                .takeLast(2500)
+                        }
                         warmupM15Cache = mergedM15
                         if (nowPersist - lastM15CachePersistMs >= 30L * 60_000L) {
                             lastM15CachePersistMs = nowPersist
@@ -765,11 +781,27 @@ class ZuhriRepository(
                             lastFreshH1.close != lastCachedH1.close
                         )
                     if (h1Changed) {
-                        val mergedH1 = (warmupH1Cache + freshH1)
-                            .associateBy { it.timestampMs }
-                            .values
-                            .sortedBy { it.timestampMs }
-                            .takeLast(6000)
+                        val mergedH1 = if (
+                            warmupH1Cache.size >= 250 &&
+                            lastCachedH1 != null &&
+                            lastFreshH1.timestampMs == lastCachedH1.timestampMs &&
+                            (
+                                freshH1.size == 1 ||
+                                    (
+                                        freshH1.size >= 2 &&
+                                            freshH1[freshH1.lastIndex - 1].timestampMs == warmupH1Cache[warmupH1Cache.lastIndex - 1].timestampMs &&
+                                            freshH1[freshH1.lastIndex - 1].close == warmupH1Cache[warmupH1Cache.lastIndex - 1].close
+                                        )
+                                )
+                        ) {
+                            warmupH1Cache.toMutableList().apply { this[lastIndex] = lastFreshH1 }
+                        } else {
+                            (warmupH1Cache + freshH1)
+                                .associateBy { it.timestampMs }
+                                .values
+                                .sortedBy { it.timestampMs }
+                                .takeLast(6000)
+                        }
                         warmupH1Cache = mergedH1
                         if (nowPersist - lastH1CachePersistMs >= 30L * 60_000L) {
                             lastH1CachePersistMs = nowPersist
