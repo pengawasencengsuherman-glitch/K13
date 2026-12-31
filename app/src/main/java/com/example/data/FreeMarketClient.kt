@@ -503,7 +503,6 @@ class FreeMarketClient internal constructor(
                     } catch (e: Exception) {
                         if (host == hosts.last()) {
                             markFailure(yKey, e.message ?: "Yahoo error")
-                        markFailure("YAHOO_GCF", e.message ?: "Yahoo error")
                         }
                     }
                 }
