@@ -123,11 +123,11 @@ object AcademicQuantEngines {
     )
 
     val TOP5_PROVEN_NAMES: Set<String> = linkedSetOf(
-        NAME_EWMAC,
-        NAME_VOLTGT,
+        OrthogonalQuantEngines.NAME_STRAT_X,
         NAME_SESSDRIFT,
+        NAME_VOLTGT,
         OrthogonalQuantEngines.NAME_APEX_Q,
-        OrthogonalQuantEngines.NAME_STRAT_X
+        OrthogonalQuantEngines.NAME_ENTROPY_K
     )
 
     internal class IndicatorCache(val bars: List<Candle>) {

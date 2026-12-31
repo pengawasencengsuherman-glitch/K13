@@ -39,7 +39,7 @@ import kotlin.math.abs
  */
 internal object ZuhriShadowCoordinator {
 
-    private const val LIVE_RESEARCH_H1_WINDOW = 420
+    private const val LIVE_RESEARCH_H1_WINDOW = 560
 
     data class ResearchH1CacheKey(
         val warmupSize: Int,
