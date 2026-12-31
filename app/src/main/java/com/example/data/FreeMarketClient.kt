@@ -123,6 +123,14 @@ class FreeMarketClient internal constructor(
         failureCountMap.clear()
     }
 
+    fun lastQuoteErrorSummary(): String? {
+        val parts = listOf("SQ_BBO", "GOLD_API", "PAXG_BBO").mapNotNull { key ->
+            val err = healthMap[key]?.lastError?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            "$key: $err"
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" | ")?.take(180)
+    }
+
     private fun markSuccess(key: String, latencyMs: Long, isActive: Boolean) {
         failureCountMap[key] = 0
         backoffUntilMap[key] = 0L

@@ -552,6 +552,7 @@ private fun TabContentArea(
                 onOpenControlTab = { viewModel.selectTab(NavTab.CONTROL) },
                 isRefreshingCalendar = isRefreshingCalendar,
                 onRefreshCalendar = viewModel::refreshCalendarNow,
+                onRefreshNow = viewModel::refreshNow,
                 auditLogs = auditLogs
             )
         }

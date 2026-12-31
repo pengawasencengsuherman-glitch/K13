@@ -363,7 +363,8 @@ class ZuhriRepository(
                     _snapshot.update { it.copy(lastError = e.message ?: "Gangguan feed harga") }
                 }
 
-                delay(pollMs)
+                val jitterFactor = java.util.concurrent.ThreadLocalRandom.current().nextDouble(0.85, 1.15)
+                delay((pollMs * jitterFactor).toLong().coerceAtLeast(5_000L))
             }
         }
 
@@ -446,6 +447,7 @@ class ZuhriRepository(
     suspend fun refreshAllNow() {
         if (!isRefreshing.compareAndSet(false, true)) return
         initJob.join()
+        marketClient.resetBackoff()
         _snapshot.update { it.copy(isSyncing = true, lastError = null) }
         try {
             withTimeoutOrNull(12_000L) {
@@ -628,7 +630,13 @@ class ZuhriRepository(
 
     private suspend fun tickQuote() {
         val currentSpreadRef = _snapshot.value.indicators.medianSpreadSameHour.coerceIn(0.15, 1.0)
-        val fetched = marketClient.fetchLiveQuote(currentSpreadRef) ?: return
+        val fetched = marketClient.fetchLiveQuote(currentSpreadRef) ?: run {
+            val detail = marketClient.lastQuoteErrorSummary()
+            if (!detail.isNullOrBlank()) {
+                _snapshot.update { it.copy(lastError = "Feed offline: $detail") }
+            }
+            return
+        }
 
         val prev = lastConfirmedQuote
         val atrM5 = _snapshot.value.indicators.atrM5
@@ -2251,8 +2259,8 @@ class ZuhriRepository(
     }
 
     private fun effectivePollIntervalSec(config: EngineConfig): Int {
-        val base = config.pollingIntervalSec.coerceIn(2, 30)
-        return if (RuntimeStabilityGuard.isAppInForeground) base else maxOf(base, 15)
+        val base = config.pollingIntervalSec.coerceIn(8, 30)
+        return if (RuntimeStabilityGuard.isAppInForeground) base else maxOf(base, 20)
     }
 
     private fun <V> putBounded(map: LinkedHashMap<String, V>, key: String, value: V, maxEntries: Int = 500) {

@@ -106,6 +106,7 @@ fun LiveScreen(
     onOpenControlTab: () -> Unit,
     isRefreshingCalendar: Boolean = false,
     onRefreshCalendar: () -> Unit = {},
+    onRefreshNow: () -> Unit = {},
     auditLogs: List<AuditLogItem> = emptyList()
 ) {
     val quote = snapshot.quote
@@ -238,6 +239,42 @@ fun LiveScreen(
                 activePriceOffset = activePriceOffset,
                 onTogglePriceMode = { useMt5Price = !useMt5Price }
             )
+        }
+
+        // 1b. Quick Manual Refresh & Real Feed Error Info
+        item {
+            TerminalCard(contentPadding = 12) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = when {
+                            snapshot.isSyncing -> "Menyegarkan harga live..."
+                            !snapshot.lastError.isNullOrBlank() -> snapshot.lastError!!
+                            quote == null -> "Belum ada data harga. Ketuk Muat Ulang."
+                            else -> "Feed aktif · Tekan jika ingin cek harga terbaru"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (quote == null || !snapshot.lastError.isNullOrBlank()) AmberGate else InkSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = AmberDim.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, AmberGate.copy(alpha = 0.65f)),
+                        modifier = Modifier.clickable(enabled = !snapshot.isSyncing) { onRefreshNow() }
+                    ) {
+                        Text(
+                            text = if (snapshot.isSyncing) "..." else "↻ Muat Ulang",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = InkPrimary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // 1.1 AURA-XAU Meta-Edge 4-Axis Institutional Cockpit
