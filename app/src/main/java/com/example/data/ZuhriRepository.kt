@@ -688,8 +688,8 @@ class ZuhriRepository(
 
     private suspend fun refreshOhlcv() = coroutineScope {
         val m5Def = async { marketClient.fetchGoldCandles(ChartTimeframe.M5) }
-        val m15Def = async { marketClient.fetchGoldCandles(ChartTimeframe.M15) }
-        val h1Def = async { marketClient.fetchGoldCandles(ChartTimeframe.H1) }
+        val m15Def = async { delay(200L); marketClient.fetchGoldCandles(ChartTimeframe.M15) }
+        val h1Def = async { delay(400L); marketClient.fetchGoldCandles(ChartTimeframe.H1) }
         val m5Res = m5Def.await()
         val m15Res = m15Def.await()
         val h1Res = h1Def.await()

@@ -487,7 +487,8 @@ class FreeMarketClient internal constructor(
     suspend fun fetchGoldCandles(timeframe: ChartTimeframe): Pair<List<Candle>, FeedSource>? =
         withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis()
-            if (shouldTry("YAHOO_GCF", now)) {
+            val yKey = "YAHOO_GCF_${timeframe.yahooInterval}"
+        if (shouldTry(yKey, now)) {
                 val hosts = listOf("query1.finance.yahoo.com", "query2.finance.yahoo.com")
                 for (host in hosts) {
                     try {
@@ -495,12 +496,14 @@ class FreeMarketClient internal constructor(
                         val (body, latency, _) = executeGet(url)
                         val candles = parseYahooCandles(body)
                         if (candles.size >= 10) {
-                            markSuccess("YAHOO_GCF", latency, isActive = true)
+                            markSuccess(yKey, latency, isActive = true)
+                    markSuccess("YAHOO_GCF", latency, isActive = true)
                             return@withContext candles to FeedSource.YAHOO_GCF
                         }
                     } catch (e: Exception) {
                         if (host == hosts.last()) {
-                            markFailure("YAHOO_GCF", e.message ?: "Yahoo error")
+                            markFailure(yKey, e.message ?: "Yahoo error")
+                        markFailure("YAHOO_GCF", e.message ?: "Yahoo error")
                         }
                     }
                 }
