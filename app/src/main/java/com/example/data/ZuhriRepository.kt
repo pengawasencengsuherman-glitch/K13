@@ -873,7 +873,11 @@ class ZuhriRepository(
     }
 
     private suspend fun refreshCalendar() {
-        val events = marketClient.fetchEconomicCalendar()
+        var events = marketClient.fetchEconomicCalendar()
+        if (events.isEmpty()) {
+            delay(1_200L)
+            events = marketClient.fetchEconomicCalendar()
+        }
         val now = System.currentTimeMillis()
         lastCalendarSyncMs = now
         if (events.isNotEmpty()) {
@@ -883,7 +887,17 @@ class ZuhriRepository(
         } else {
             val currEvents = _snapshot.value.economicEvents
             val status = MarketGuards.evaluateCalendarStatus(currEvents, lastCalendarSuccessMs, now)
-            _snapshot.update { it.copy(calendarStatus = status) }
+            // grace 6 jam saat cache jadwal masih tersedia agar blip jaringan tidak mengunci sinyal
+            val effectiveStatus = if (
+                currEvents.isNotEmpty() &&
+                lastCalendarSuccessMs > 0L &&
+                (now - lastCalendarSuccessMs) <= 6L * 60L * 60_000L
+            ) {
+                MarketGuards.CalendarStatus.FRESH
+            } else {
+                status
+            }
+            _snapshot.update { it.copy(calendarStatus = effectiveStatus) }
         }
     }
 
