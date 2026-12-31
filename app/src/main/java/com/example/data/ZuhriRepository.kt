@@ -236,10 +236,22 @@ class ZuhriRepository(
         }
         initJob = scope.launch {
             try {
-                // Parse multi-MB warmup JSON caches on IO before locking recomputeMutex
-                loadWarmupCachesFromDisk()
+                // Parse multi-MB warmup JSON caches on IO before locking recomputeMutex (self-heal if corrupt)
+                runCatching { loadWarmupCachesFromDisk() }.onFailure { t ->
+                    AppHealthMonitor.recordCrash(t, "ZuhriRepository.warmupCache")
+                    cacheDir?.let { dir ->
+                        listOf(
+                            "warmup_m15_cache.json",
+                            "warmup_m15_cache.source",
+                            "warmup_h1_cache.json",
+                            "warmup_h1_cache.source"
+                        ).forEach { name -> runCatching { File(dir, name).delete() } }
+                    }
+                }
                 recomputeMutex.withLock {
-                    loadVaultHistoryLocked()
+                    runCatching { loadVaultHistoryLocked() }.onFailure { t ->
+                        AppHealthMonitor.recordCrash(t, "ZuhriRepository.vaultHistory")
+                    }
                     val (w, l, r) = runCatching { settingsStore.loadShadowStats() }.getOrDefault(Triple(0, 0, 0.0))
                     shadowWins = w
                     shadowLosses = l

@@ -807,6 +807,22 @@ private fun ObsidianLiveDecisionCard(
         snapshot.calendarStatus == MarketGuards.CalendarStatus.FRESH &&
         snapshot.gate.passed
 
+    val holdReason = when {
+        !hasQuote -> "Menunggu harga live dari server..."
+        snapshot.dataQualityReasons.isNotEmpty() -> snapshot.dataQualityReasons.first().take(90)
+        snapshot.staleTickSec.isFinite() && snapshot.staleTickSec > snapshot.maxAllowedStaleTickSec ->
+            "Harga terlambat ${snapshot.staleTickSec.toInt()} dtk (batas ${snapshot.maxAllowedStaleTickSec.toInt()} dtk)."
+        !sesiOk -> "Di luar sesi trading aktif (${snapshot.session.label})."
+        snapshot.calendarStatus != MarketGuards.CalendarStatus.FRESH ->
+            "Menunggu kalender berita terbaru (${snapshot.calendarStatus.name})."
+        snapshot.systemState == SystemState.COOLDOWN -> "Mode pendinginan aktif sementara."
+        snapshot.systemState == SystemState.HALTED_LOCK -> "Terkunci oleh batas risiko harian/mingguan."
+        snapshot.stress.tier == StressTier.FRACTURE -> "Volatilitas ekstrem — tahan entry."
+        !snapshot.gate.passed -> "Filter proteksi aktif menahan entry."
+        isHold -> "Menunggu kesepakatan sinyal BUY/SELL yang kuat."
+        else -> null
+    }
+
     TerminalCard(
         containerColor = CarbonSurface,
         borderColor = HairlineBorder,
@@ -835,6 +851,15 @@ private fun ObsidianLiveDecisionCard(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
+                if (!holdReason.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = holdReason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkSecondary,
+                        maxLines = 2
+                    )
+                }
             }
             Surface(
                 shape = RoundedCornerShape(8.dp),
