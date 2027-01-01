@@ -1,0 +1,61 @@
+name: Real Market Backtest Audit
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/real-backtest-audit.yml"
+      - "app/src/main/java/com/example/core/**"
+      - "app/src/main/java/com/example/data/ZuhriRepository.kt"
+      - "app/src/test/java/com/example/core/RealBacktestAuditTest.kt"
+      - "tools/real_backtest_audit.py"
+
+permissions:
+  contents: read
+
+jobs:
+  real-backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Fetch real Yahoo Finance candles
+        run: python3 tools/real_backtest_audit.py --output-dir build/real-backtest
+
+      - name: Run production Kotlin backtests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest --tests com.example.core.RealBacktestAuditTest
+        env:
+          REAL_BACKTEST_DIR: ${{ github.workspace }}/build/real-backtest
+
+      - name: Print audit report
+        if: always()
+        run: |
+          if [ -f build/real-backtest/report.md ]; then
+            cat build/real-backtest/report.md
+          else
+            echo "Backtest report was not produced."
+          fi
+
+      - name: Print JUnit failure details
+        if: always()
+        run: |
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            cat app/build/test-results/testDebugUnitTest/*.xml
+          fi
+
+      - name: Upload data and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-backtest-audit-${{ github.run_id }}
+          path: build/real-backtest/
+          if-no-files-found: warn
+          retention-days: 30
