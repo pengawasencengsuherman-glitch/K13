@@ -3,11 +3,17 @@ package com.example.core
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
+import java.security.MessageDigest
 import java.util.Properties
 import java.util.Locale
 import kotlin.math.abs
 
 class RealBacktestAuditTest {
+
+    private companion object {
+        const val BASELINE_M15_SHA256 = "4ad36011222eb06cd420be89552cd08471237e367349a47b17b19efb5dfa7723"
+        const val BASELINE_H1_SHA256 = "3c556464aee94022b40b4328fc0456341a7156b7d8fffea23418c7d47bd7db6f"
+    }
 
     private data class Metrics(
         val count: Int,
@@ -36,6 +42,8 @@ class RealBacktestAuditTest {
         val slippage = metadata.double("slippage_usd")
         val commission = metadata.double("commission_usd")
         val swap = metadata.double("swap_usd")
+        val baselineDataMatches = sha256(File(root, "GC=F_M15.csv")) == BASELINE_M15_SHA256 &&
+            sha256(File(root, "GC=F_H1.csv")) == BASELINE_H1_SHA256
         fun runM15(rolloverFilter: Boolean) = BacktestEngine.runRollingWalkForward(
             candlesM15 = m15,
             candlesH1 = emptyList(),
@@ -109,7 +117,7 @@ class RealBacktestAuditTest {
             appendLine()
             appendLine("## Execution-correction comparison")
             appendLine()
-            appendLine("BEFORE is the merged PR #3 artifact from Actions run `53095333362`; AFTER is this run on the freshly downloaded Yahoo sample below. Yahoo history may change between runs, so differences combine execution corrections with any data-window/provider revisions.")
+            appendLine("BEFORE is the merged PR #3 artifact from Actions run `53095333362`; AFTER is this run on the freshly downloaded Yahoo sample below. The M15/H1 CSVs ${if (baselineDataMatches) "match the baseline exactly by SHA-256, so observed differences isolate code changes." else "do not both match the baseline SHA-256; Yahoo revisions may contribute to observed differences."}")
             appendLine()
             appendLine("| Engine / scope | Version | Trades | PF | Net R | Max DD R |")
             appendLine("|---|---|---:|---:|---:|---:|")
@@ -171,6 +179,11 @@ class RealBacktestAuditTest {
             require(bars.zipWithNext().all { (a, b) -> a.timestampMs < b.timestampMs }) {
                 "Candles in ${file.name} must be timestamp-unique and ascending."
             }
+
+            private fun sha256(file: File): String =
+                MessageDigest.getInstance("SHA-256")
+                    .digest(file.readBytes())
+                    .joinToString("") { "%02x".format(it) }
         }
     }
 
