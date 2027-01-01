@@ -314,13 +314,13 @@ object H1CoreEngine {
             H1CoreStatus.SELL_H1 -> ApexDirection.SELL
             else -> return null
         }
+        // 730d real-data audit (2024-08..2026-12): Core-4 H1 PF 1.58 (4/4 quartiles)
+        // vs MetaEdge H1 PF 1.03 (marginal). Core-4 leads; MetaEdge vetoes only active conflicts.
+        val metaOpposes = metaEdge.isActionable && metaEdge.direction != coreDirection
         return coreDirection.takeIf {
             coreVerdict.netRr2x.isFinite() &&
                 coreVerdict.netRr2x > 0.0 &&
-                metaEdge.isActionable &&
-                metaEdge.direction == coreDirection &&
-                metaEdge.netRr2x.isFinite() &&
-                metaEdge.netRr2x > 0.0
+                !metaOpposes
         }
     }
 

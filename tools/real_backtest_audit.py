@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 
 INTERVALS = (
     ("M15", "15m", "60d", 15 * 60_000),
-    ("H1", "1h", "1y", 60 * 60_000),
+    ("H1", "1h", "730d", 60 * 60_000),
 )
 
 
