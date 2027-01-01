@@ -11,6 +11,7 @@ import com.example.core.SignalStatus
 import com.example.core.SmtDivergenceState
 import com.example.core.TradingSignal
 import com.example.data.local.SignalJournalNotesStore
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -19,6 +20,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ZuhriHelpersAndNotesTest {
+
+    @Test
+    fun cacheSourceSidecar_doesNotAssumeYahooWhenMissingOrInvalid() {
+        val sidecar = File.createTempFile("warmup-source", ".txt")
+        try {
+            assertNull(ZuhriRepositoryHelpers.readCacheSourceSidecar(File(sidecar.parentFile, "missing-source")))
+            sidecar.writeText("UNKNOWN_SOURCE")
+            assertNull(ZuhriRepositoryHelpers.readCacheSourceSidecar(sidecar))
+            sidecar.writeText(FeedSource.BINANCE_PAXG.name)
+            assertEquals(FeedSource.BINANCE_PAXG, ZuhriRepositoryHelpers.readCacheSourceSidecar(sidecar))
+        } finally {
+            sidecar.delete()
+        }
+    }
 
     private fun sampleSignal(
         key: String = "sig_1",

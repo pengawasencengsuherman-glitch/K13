@@ -54,6 +54,8 @@ import com.example.core.EngineConfig
 import com.example.core.EngineSnapshot
 import com.example.core.H1CoreStatus
 import com.example.core.MarketGuards
+import com.example.core.MarketSessionClock
+import com.example.core.isClosedAt
 import com.example.core.SignalDirection
 import com.example.core.SignalStatus
 import com.example.core.StressTier
@@ -807,9 +809,8 @@ private fun ObsidianLiveDecisionCard(
         snapshot.calendarStatus == MarketGuards.CalendarStatus.FRESH &&
         snapshot.gate.passed
 
-    val wibCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Jakarta"))
-    val wibMins = wibCal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + wibCal.get(java.util.Calendar.MINUTE)
-    val isGoldenHour = sesiOk && (wibMins in (14 * 60)..(17 * 60) || wibMins in (19 * 60 + 30)..(23 * 60))
+    val signalNowMs = System.currentTimeMillis()
+    val isGoldenHour = sesiOk && MarketSessionClock.isGoldenHour(signalNowMs)
     val sessionBadge = when {
         !sesiOk -> "SEPI"
         isGoldenHour -> "JAM EMAS"
@@ -820,8 +821,9 @@ private fun ObsidianLiveDecisionCard(
         "WASPADA" -> AmberGate
         else -> SlateMuted
     }
-    val sweepLabel: String? = if (snapshot.candlesM15.size >= 21) {
-        val m15 = snapshot.candlesM15
+    val closedM15 = snapshot.candlesM15.filter { it.isClosedAt(15L * 60_000L, signalNowMs) }
+    val sweepLabel: String? = if (closedM15.size >= 21) {
+        val m15 = closedM15
         val last = m15.last()
         val prior = m15.subList(kotlin.math.max(0, m15.size - 21), m15.size - 1)
         val pHigh = prior.maxOf { it.high }

@@ -7,6 +7,7 @@ import com.example.core.FeedSource
 import com.example.core.FeedSourceHealth
 import com.example.core.LiveQuote
 import com.example.core.MarketSessionClock
+import com.example.core.isClosedAt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -488,8 +489,9 @@ class FreeMarketClient internal constructor(
         withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             val yKey = "YAHOO_GCF_${timeframe.yahooInterval}"
-        if (shouldTry(yKey, now)) {
+            if (shouldTry(yKey, now)) {
                 val hosts = listOf("query1.finance.yahoo.com", "query2.finance.yahoo.com")
+                var yahooFailure: String? = null
                 for (host in hosts) {
                     try {
                         val url = "https://$host/v8/finance/chart/GC%3DF?interval=${timeframe.yahooInterval}&range=${timeframe.yahooRange}"
@@ -497,15 +499,15 @@ class FreeMarketClient internal constructor(
                         val candles = parseYahooCandles(body)
                         if (candles.size >= 10) {
                             markSuccess(yKey, latency, isActive = true)
-                    markSuccess("YAHOO_GCF", latency, isActive = true)
+                            markSuccess("YAHOO_GCF", latency, isActive = true)
                             return@withContext candles to FeedSource.YAHOO_GCF
                         }
+                        yahooFailure = "Yahoo ${timeframe.label} < 10 bar"
                     } catch (e: Exception) {
-                        if (host == hosts.last()) {
-                            markFailure(yKey, e.message ?: "Yahoo error")
-                        }
+                        yahooFailure = e.message ?: "Yahoo error"
                     }
                 }
+                yahooFailure?.let { markFailure(yKey, it) }
             }
 
             // Failover: Binance PAXGUSDT klines
@@ -526,34 +528,72 @@ class FreeMarketClient internal constructor(
             null
         }
 
-    /** Fetches 60 days of 15m GC=F candles (with Binance PAXGUSDT 15m failover) and reports the actual feed source. */
-    suspend fun fetchWarmupHistoryWithSource(): Pair<List<Candle>, FeedSource>? = withContext(Dispatchers.IO) {
-        val warmupKey = "YAHOO_GCF_WARMUP_M15"
-        if (shouldTry(warmupKey, System.currentTimeMillis())) {
-            val hosts = listOf("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-            for (host in hosts) {
-                try {
-                    val url = "https://$host/v8/finance/chart/GC%3DF?interval=15m&range=60d"
-                    val (body, latency, _) = executeGet(url)
-                    val candles = parseYahooCandles(body)
-                    if (candles.isNotEmpty()) {
-                        failureCountMap[warmupKey] = 0
-                        backoffUntilMap[warmupKey] = 0L
-                        markSuccess("YAHOO_GCF", latency, isActive = true)
-                        return@withContext candles to FeedSource.YAHOO_GCF
-                    }
-                } catch (e: Exception) {
-                    if (host == hosts.last()) {
-                        markFailure(warmupKey, e.message ?: "Yahoo M15 warmup error")
-                    }
+    /** Fetches closed M15 history from Yahoo only; used to repair proxy-backed warmup caches. */
+    suspend fun fetchYahooWarmupHistoryWithSource(force: Boolean = false): Pair<List<Candle>, FeedSource>? = withContext(Dispatchers.IO) {
+        fetchYahooWarmupHistoryOnIo(
+            warmupKey = "YAHOO_GCF_WARMUP_M15",
+            interval = "15m",
+            range = "60d",
+            intervalMs = 15L * 60_000L,
+            label = "M15",
+            force = force
+        )
+    }
+
+    private fun fetchYahooWarmupHistoryOnIo(
+        warmupKey: String,
+        interval: String,
+        range: String,
+        intervalMs: Long,
+        label: String,
+        force: Boolean = false
+    ): Pair<List<Candle>, FeedSource>? {
+        if (!force && !shouldTry(warmupKey, System.currentTimeMillis())) return null
+        val hosts = listOf("query1.finance.yahoo.com", "query2.finance.yahoo.com")
+        var yahooFailure: String? = null
+        for (host in hosts) {
+            try {
+                val url = "https://$host/v8/finance/chart/GC%3DF?interval=$interval&range=$range"
+                val (body, latency, _) = executeGet(url)
+                val candles = retainClosedCandles(
+                    parseYahooCandles(body),
+                    intervalMs,
+                    System.currentTimeMillis()
+                )
+                if (candles.isNotEmpty()) {
+                    failureCountMap[warmupKey] = 0
+                    backoffUntilMap[warmupKey] = 0L
+                    markSuccess("YAHOO_GCF", latency, isActive = true)
+                    return candles to FeedSource.YAHOO_GCF
                 }
+                yahooFailure = "Yahoo $label warmup tidak memiliki bar tertutup"
+            } catch (e: Exception) {
+                yahooFailure = e.message ?: "Yahoo $label warmup error"
             }
         }
+        markFailure(warmupKey, yahooFailure ?: "Yahoo $label warmup error")
+        return null
+    }
+
+    /** Fetches 60 days of closed 15m GC=F candles, falling back to Binance PAXG klines. */
+    suspend fun fetchWarmupHistoryWithSource(): Pair<List<Candle>, FeedSource>? = withContext(Dispatchers.IO) {
+        fetchYahooWarmupHistoryOnIo(
+            warmupKey = "YAHOO_GCF_WARMUP_M15",
+            interval = "15m",
+            range = "60d",
+            intervalMs = 15L * 60_000L,
+            label = "M15"
+        )?.let { return@withContext it }
+
         if (shouldTry("PAXG_KLINES", System.currentTimeMillis())) {
             try {
                 val url = "https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=15m&limit=500"
                 val (body, latency, _) = executeGet(url)
-                val candles = parseBinanceKlines(body)
+                val candles = retainClosedCandles(
+                    parseBinanceKlines(body),
+                    15L * 60_000L,
+                    System.currentTimeMillis()
+                )
                 if (candles.size >= 100) {
                     markSuccess("PAXG_KLINES", latency, isActive = true)
                     return@withContext candles to FeedSource.BINANCE_PAXG
@@ -570,33 +610,24 @@ class FreeMarketClient internal constructor(
 
     /** Fetches 1 year of 1h GC=F candles (with Binance PAXGUSDT 1h failover) and reports the actual feed source. */
     suspend fun fetchWarmupH1HistoryWithSource(): Pair<List<Candle>, FeedSource>? = withContext(Dispatchers.IO) {
-        val warmupKey = "YAHOO_GCF_WARMUP_H1"
-        if (shouldTry(warmupKey, System.currentTimeMillis())) {
-            val hosts = listOf("query1.finance.yahoo.com", "query2.finance.yahoo.com")
-            for (host in hosts) {
-                try {
-                    val url = "https://$host/v8/finance/chart/GC%3DF?interval=1h&range=1y"
-                    val (body, latency, _) = executeGet(url)
-                    val candles = parseYahooCandles(body)
-                    if (candles.isNotEmpty()) {
-                        failureCountMap[warmupKey] = 0
-                        backoffUntilMap[warmupKey] = 0L
-                        markSuccess("YAHOO_GCF", latency, isActive = true)
-                        return@withContext candles to FeedSource.YAHOO_GCF
-                    }
-                } catch (e: Exception) {
-                    if (host == hosts.last()) {
-                        markFailure(warmupKey, e.message ?: "Yahoo H1 warmup error")
-                    }
-                }
-            }
-        }
+        fetchYahooWarmupHistoryOnIo(
+            warmupKey = "YAHOO_GCF_WARMUP_H1",
+            interval = "1h",
+            range = "1y",
+            intervalMs = 60L * 60_000L,
+            label = "H1"
+        )?.let { return@withContext it }
+
         // Failover: Binance PAXGUSDT 1h klines (limit=500 exceeds 220-bar warmup)
         if (shouldTry("PAXG_KLINES", System.currentTimeMillis())) {
             try {
                 val url = "https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=1h&limit=500"
                 val (body, latency, _) = executeGet(url)
-                val candles = parseBinanceKlines(body)
+                val candles = retainClosedCandles(
+                    parseBinanceKlines(body),
+                    60L * 60_000L,
+                    System.currentTimeMillis()
+                )
                 if (candles.size >= 220) {
                     markSuccess("PAXG_KLINES", latency, isActive = true)
                     return@withContext candles to FeedSource.BINANCE_PAXG
@@ -702,6 +733,10 @@ class FreeMarketClient internal constructor(
         if (resultArr.length() == 0) return emptyList()
         return parseYahooCandlesFromResult(resultArr.getJSONObject(0))
     }
+
+    // Keep current bars for live charts; warmup/history callers must explicitly filter closed bars.
+    internal fun retainClosedCandles(candles: List<Candle>, intervalMs: Long, nowMs: Long): List<Candle> =
+        candles.filter { it.isClosedAt(intervalMs, nowMs) }
 
     private fun parseYahooCandlesFromResult(result: JSONObject): List<Candle> {
         val timestamps = result.optJSONArray("timestamp") ?: return emptyList()

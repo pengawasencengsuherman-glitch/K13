@@ -71,6 +71,20 @@ class QuickLotAndSessionRecapTest {
     }
 
     @Test
+    fun goldenHour_usesNewYorkLocalTimeAcrossDst() {
+        fun nyEpoch(month: Int, day: Int, hour: Int, minute: Int = 0): Long =
+            Calendar.getInstance(TimeZone.getTimeZone("America/New_York")).apply {
+                clear()
+                set(2026, month, day, hour, minute, 0)
+            }.timeInMillis
+
+        assertTrue(MarketSessionClock.isGoldenHour(nyEpoch(Calendar.JANUARY, 5, 3)))
+        assertTrue(MarketSessionClock.isGoldenHour(nyEpoch(Calendar.JUNE, 8, 3)))
+        assertTrue(MarketSessionClock.isGoldenHour(nyEpoch(Calendar.MARCH, 9, 9)))
+        assertFalse(MarketSessionClock.isGoldenHour(nyEpoch(Calendar.JUNE, 8, 6)))
+    }
+
+    @Test
     fun controlCsvExport_includesSummaryAndSessionRowsSafely() {
         val sig = sampleSignal("CSV1", 1_741_785_600_000L, SignalStatus.WIN, 2.5)
         val audit = AuditLogItem(

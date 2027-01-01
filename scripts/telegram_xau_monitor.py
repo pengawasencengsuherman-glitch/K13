@@ -4,10 +4,12 @@ import os
 import sys
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 UA = "GoldNoteXAU-Monitor/1.0"
-WIB = timezone(timedelta(hours=7))
+WIB = ZoneInfo("Asia/Jakarta")
+NEW_YORK = ZoneInfo("America/New_York")
 
 
 def fetch_json(url: str, timeout: int = 12):
@@ -56,25 +58,40 @@ def fetch_live_quote():
 
 
 def fetch_candles(interval: str, range_str: str, binance_interval: str):
-    try:
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/GC%3DF?interval={interval}&range={range_str}"
-        data = fetch_json(url)
-        res = data["chart"]["result"][0]
-        q = res["indicators"]["quote"][0]
-        out = []
-        for i in range(len(res["timestamp"])):
-            o, h, l, c = q["open"][i], q["high"][i], q["low"][i], q["close"][i]
-            if None not in (o, h, l, c) and c > 100:
-                out.append((float(o), float(h), float(l), float(c)))
-        if len(out) >= 30:
-            return out, "Yahoo GC=F"
-    except Exception:
-        pass
+    interval_seconds = {"15m": 15 * 60, "1h": 60 * 60}.get(interval)
+    if interval_seconds is None:
+        raise ValueError(f"Unsupported candle interval: {interval}")
+    now_seconds = int(datetime.now(timezone.utc).timestamp())
+    hosts = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
+    for host in hosts:
+        try:
+            url = f"https://{host}/v8/finance/chart/GC%3DF?interval={interval}&range={range_str}"
+            data = fetch_json(url)
+            res = data["chart"]["result"][0]
+            q = res["indicators"]["quote"][0]
+            out = []
+            for i, timestamp in enumerate(res["timestamp"]):
+                o, h, l, c = q["open"][i], q["high"][i], q["low"][i], q["close"][i]
+                if (
+                    timestamp + interval_seconds <= now_seconds
+                    and None not in (o, h, l, c)
+                    and c > 100
+                ):
+                    out.append((float(o), float(h), float(l), float(c)))
+            if len(out) >= 30:
+                return out, "Yahoo GC=F"
+        except Exception:
+            pass
 
     try:
         url = f"https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval={binance_interval}&limit=180"
         data = fetch_json(url)
-        out = [(float(k[1]), float(k[2]), float(k[3]), float(k[4])) for k in data]
+        now_ms = now_seconds * 1000
+        out = [
+            (float(k[1]), float(k[2]), float(k[3]), float(k[4]))
+            for k in data
+            if int(k[6]) <= now_ms
+        ]
         if len(out) >= 30:
             return out, "Binance PAXG"
     except Exception:
@@ -152,7 +169,9 @@ def main():
     mode = os.getenv("MONITOR_MODE", "signal").strip().lower()
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    now_wib = datetime.now(WIB)
+    now_utc = datetime.now(timezone.utc)
+    now_wib = now_utc.astimezone(WIB)
+    now_ny = now_utc.astimezone(NEW_YORK)
 
     quote = fetch_live_quote()
     m15, m15_src = fetch_candles("15m", "10d", "15m")
@@ -160,6 +179,9 @@ def main():
 
     if not quote or not h1 or not m15:
         print(f"Feed tidak lengkap (quote={bool(quote)}, m15={len(m15)}, h1={len(h1)}).")
+        return 0
+    if m15_src != h1_src:
+        print(f"Feed OHLCV campuran diblokir (M15={m15_src}, H1={h1_src}).")
         return 0
 
     h1_closes = [c[3] for c in h1]
@@ -170,8 +192,8 @@ def main():
     atr14 = atr(m15, 14)
     sweep = detect_sweep(m15)
 
-    wib_mins = now_wib.hour * 60 + now_wib.minute
-    is_golden = (14 * 60 <= wib_mins <= 17 * 60) or (19 * 60 + 30 <= wib_mins <= 23 * 60)
+    ny_minutes = now_ny.hour * 60 + now_ny.minute
+    is_golden = (2 * 60 <= ny_minutes <= 5 * 60) or (7 * 60 + 30 <= ny_minutes <= 11 * 60)
     sesi = "JAM EMAS" if is_golden else "WASPADA"
 
     if mode == "weekly":
