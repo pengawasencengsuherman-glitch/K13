@@ -88,6 +88,13 @@ object MarketSessionClock {
         return cal.get(Calendar.HOUR_OF_DAY)
     }
 
+    fun isGoldenHour(epochMs: Long): Boolean {
+        val cal = nyCal(epochMs)
+        val minutes = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        // Preserve the former EST-equivalent WIB windows while letting ET follow DST.
+        return minutes in (2 * 60)..(5 * 60) || minutes in (7 * 60 + 30)..(11 * 60)
+    }
+
     /**
      * Prime high-liquidity XAU/USD trading sessions: London Killzone, LDN-NY Overlap (Primary), and NY Late.
      */

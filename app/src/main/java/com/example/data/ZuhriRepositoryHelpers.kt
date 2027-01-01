@@ -23,10 +23,10 @@ import java.io.File
  */
 internal object ZuhriRepositoryHelpers {
 
-    fun readCacheSourceSidecar(file: File): FeedSource {
-        if (!file.exists() || !file.isFile) return FeedSource.YAHOO_GCF
+    fun readCacheSourceSidecar(file: File): FeedSource? {
+        if (!file.exists() || !file.isFile) return null
         val raw = runCatching { file.readText(Charsets.UTF_8).trim() }.getOrDefault("")
-        return FeedSource.entries.firstOrNull { it.name == raw } ?: FeedSource.YAHOO_GCF
+        return FeedSource.entries.firstOrNull { it.name == raw }
     }
 
     fun writeCacheSourceSidecar(cacheDir: File?, fileName: String, source: FeedSource) {

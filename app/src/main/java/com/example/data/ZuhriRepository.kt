@@ -480,6 +480,7 @@ class ZuhriRepository(
                     calDef.await()
                 }
             }
+            recoverM15WarmupToYahooIfMixed()
             recomputeEngineState(System.currentTimeMillis())
             val needsWarmup = recomputeMutex.withLock {
                 sRawHistory.size < ZfCoreEngine.MIN_WARMUP_SESSIONS
@@ -516,22 +517,69 @@ class ZuhriRepository(
         }
     }
 
+    private suspend fun recoverM15WarmupToYahooIfMixed() {
+        val snapshot = _snapshot.value
+        val hasYahooSecondaryTimeframe =
+            (snapshot.candlesM5.isNotEmpty() && snapshot.ohlcvM5Source == FeedSource.YAHOO_GCF) ||
+                (snapshot.candlesH1.isNotEmpty() && snapshot.ohlcvH1Source == FeedSource.YAHOO_GCF)
+        val needsRecovery =
+            snapshot.ohlcvSource == FeedSource.BINANCE_PAXG ||
+                (warmupM15Cache.size >= 100 && warmupM15Source == FeedSource.BINANCE_PAXG)
+        if (!hasYahooSecondaryTimeframe || !needsRecovery) return
+
+        val yahoo = marketClient.fetchYahooWarmupHistoryWithSource(force = true)
+        val history = yahoo?.first.orEmpty()
+        if (yahoo?.second != FeedSource.YAHOO_GCF || history.size < 100) {
+            logAudit(
+                "GATE",
+                "Pemulihan Cache M15 Yahoo Gagal",
+                "M15 masih PAXG/cache proxy sementara timeframe lain GC=F; warmup Yahoo GC=F belum menghasilkan 100 bar tertutup."
+            )
+            return
+        }
+
+        val previous = _snapshot.value
+        if (previous.ohlcvSource == FeedSource.BINANCE_PAXG) {
+            lastSourceSwitchMs = System.currentTimeMillis()
+            lastSourceSwitchNote = "Pemulihan OHLCV M15 PAXG → GC=F (jeda 60 dtk)."
+            logAudit("GATE", "Sumber M15 Pulih ke GC=F", lastSourceSwitchNote ?: "")
+        }
+        warmupM15Cache = history
+        warmupM15Source = FeedSource.YAHOO_GCF
+        ZuhriRepositoryHelpers.saveWarmupCacheToDisk(cacheDir, "warmup_m15_cache.json", history)
+        ZuhriRepositoryHelpers.writeCacheSourceSidecar(cacheDir, "warmup_m15_cache.source", FeedSource.YAHOO_GCF)
+        _snapshot.update { current ->
+            if (current.ohlcvSource == FeedSource.BINANCE_PAXG) {
+                current.copy(
+                    candlesM15 = history.takeLast(300),
+                    ohlcvSource = FeedSource.YAHOO_GCF,
+                    sourceSwitchedNote = lastSourceSwitchNote,
+                    lastError = null
+                )
+            } else {
+                current
+            }
+        }
+    }
+
     private suspend fun loadWarmupCachesFromDisk() = withContext(Dispatchers.IO) {
         val dir = cacheDir ?: return@withContext
         val m15 = ZuhriRepositoryHelpers.readCandlesJson(File(dir, "warmup_m15_cache.json"))
         val m15Src = if (m15.size >= 100) {
-            ZuhriRepositoryHelpers.readCacheSourceSidecar(File(dir, "warmup_m15_cache.source")).also {
-                warmupM15Cache = m15
-                warmupM15Source = it
-            }
+            ZuhriRepositoryHelpers.readCacheSourceSidecar(File(dir, "warmup_m15_cache.source"))
         } else null
+        if (m15Src != null) {
+            warmupM15Cache = m15
+            warmupM15Source = m15Src
+        }
         val h1 = ZuhriRepositoryHelpers.readCandlesJson(File(dir, "warmup_h1_cache.json"))
         val h1Src = if (h1.size >= 40) {
-            ZuhriRepositoryHelpers.readCacheSourceSidecar(File(dir, "warmup_h1_cache.source")).also {
-                warmupH1Cache = h1
-                warmupH1Source = it
-            }
+            ZuhriRepositoryHelpers.readCacheSourceSidecar(File(dir, "warmup_h1_cache.source"))
         } else null
+        if (h1Src != null) {
+            warmupH1Cache = h1
+            warmupH1Source = h1Src
+        }
         if (m15Src != null || h1Src != null) {
             _snapshot.update { curr ->
                 curr.copy(
@@ -559,8 +607,16 @@ class ZuhriRepository(
                 }
                 m15Def.await() to h1Def.await()
             }
-            val history = m15Result?.first.orEmpty()
-            val m15FetchedSource = m15Result?.second ?: FeedSource.YAHOO_GCF
+            val keepExistingYahooM15 =
+                warmupM15Cache.size >= 100 &&
+                    warmupM15Source == FeedSource.YAHOO_GCF &&
+                    m15Result?.second != FeedSource.YAHOO_GCF
+            val history = if (keepExistingYahooM15) warmupM15Cache else m15Result?.first.orEmpty()
+            val m15FetchedSource = if (keepExistingYahooM15) {
+                FeedSource.YAHOO_GCF
+            } else {
+                m15Result?.second ?: FeedSource.YAHOO_GCF
+            }
             val h1History = h1Result?.first.orEmpty()
             val h1FetchedSource = h1Result?.second ?: FeedSource.YAHOO_GCF
             if (h1History.size >= 40) {

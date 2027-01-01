@@ -2,6 +2,7 @@ package com.example
 
 import com.example.core.BacktestEngine
 import com.example.core.Candle
+import com.example.core.ChartTimeframe
 import com.example.core.FeedSource
 import com.example.data.FreeMarketClient
 import org.junit.Assert.assertEquals
@@ -18,6 +19,15 @@ import kotlin.math.sin
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class FreeMarketParserAndBacktestTest {
+
+    @Test
+    fun chartTimeframes_useExtendedYahooRangesAndFiveMinuteBinanceInterval() {
+        assertEquals("5m", ChartTimeframe.M5.yahooInterval)
+        assertEquals("5m", ChartTimeframe.M5.binanceInterval)
+        assertEquals("1mo", ChartTimeframe.M5.yahooRange)
+        assertEquals("15m", ChartTimeframe.M15.yahooInterval)
+        assertEquals("1mo", ChartTimeframe.M15.yahooRange)
+    }
 
     @Test
     fun parseSwissquoteBbo_prefersPrimeAndRejectsInvalid() {
@@ -93,6 +103,21 @@ class FreeMarketParserAndBacktestTest {
         assertEquals(1766400900L * 1000L, candles[0].timestampMs)
         assertEquals(1766401800L * 1000L, candles[1].timestampMs)
         assertEquals(3601.0, candles[0].close, 1e-6)
+    }
+
+    @Test
+    fun retainClosedCandles_keepsJustClosedAndDropsCurrentBar() {
+        val intervalMs = 15L * 60_000L
+        val nowMs = 1_800_000_000_000L
+        val candles = listOf(
+            Candle(nowMs - 2 * intervalMs, 3600.0, 3602.0, 3599.0, 3601.0, 10.0),
+            Candle(nowMs - intervalMs, 3601.0, 3603.0, 3600.0, 3602.0, 12.0),
+            Candle(nowMs - intervalMs / 2, 3602.0, 3604.0, 3601.0, 3603.0, 5.0)
+        )
+
+        val closed = FreeMarketClient().retainClosedCandles(candles, intervalMs, nowMs)
+
+        assertEquals(listOf(candles[0], candles[1]), closed)
     }
 
     @Test
