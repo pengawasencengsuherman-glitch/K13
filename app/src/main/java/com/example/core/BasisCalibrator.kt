@@ -464,7 +464,7 @@ object BasisCalibrator {
             checklistSummary = checkLine
         )
 
-        return when {
+        val candidate = when {
             conf.isUndecaConfluence && conf.direction != null && refEntry != null ->
                 confCard(if (conf.direction == SignalDirection.BUY) SimpleActionVerdict.UNDECA_BUY else SimpleActionVerdict.UNDECA_SELL)
             conf.isDecaConfluence && conf.direction != null && refEntry != null ->
@@ -525,5 +525,22 @@ object BasisCalibrator {
                 checklistSummary = checkLine
             )
         }
+        val primaryDirection = H1CoreEngine.validatedPrimaryDirection(snapshot.h1CoreVerdict, snapshot.metaEdge)
+            ?: return SimpleSignalCardState(
+                verdict = SimpleActionVerdict.WAIT,
+                oneLineReason = "M15 OOS PF 0.57 (<1): nonaktif sebagai pemicu entry/alert. Menunggu Core-4 H1 dan MetaEdge H1 searah dengan net RR 2× positif.",
+                checklistSummary = candidate.checklistSummary
+            )
+        val core = snapshot.h1CoreVerdict
+        return SimpleSignalCardState(
+            verdict = if (primaryDirection == ApexDirection.BUY) SimpleActionVerdict.SINGLE_BUY else SimpleActionVerdict.SINGLE_SELL,
+            oneLineReason = "Sinyal utama tervalidasi: Core-4 H1 + MetaEdge H1 searah; net RR 2× ${String.format(Locale.US, "%.2f", core.netRr2x)}. M15 OOS PF 0.57 (<1), nonaktif sebagai pemicu entry/alert.",
+            entryPrice = core.entryPrice,
+            stopLoss = core.stopLoss,
+            takeProfit = core.tp1Price,
+            netRr = core.netRr2x,
+            zoneText = zoneTxt,
+            checklistSummary = candidate.checklistSummary
+        )
     }
 }

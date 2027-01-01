@@ -435,4 +435,47 @@ class MetaEdgeAndSyncAuditTest {
         val swapFree = MetaEdgeBacktestEngine.run(candlesH1 = longBars, dailySwapUsdPerOz = 0.0)
         assertTrue(swapFree.stats1x.netR.isFinite())
     }
+
+    @Test
+    fun metaEdgeGapThroughStopFillsAtOpenAndKeepsTp1RunnerWeighting() {
+        val buyGap = MetaEdgeBacktestEngine.gapStopRawR(
+            direction = ApexDirection.BUY,
+            openPrice = 98.0,
+            stopPrice = 99.0,
+            entryPrice = 100.0,
+            riskUsd = 1.0,
+            hitTp1 = false
+        )
+        assertEquals(-2.0, buyGap ?: 0.0, 1e-9)
+
+        val sellGap = MetaEdgeBacktestEngine.gapStopRawR(
+            direction = ApexDirection.SELL,
+            openPrice = 102.0,
+            stopPrice = 101.0,
+            entryPrice = 100.0,
+            riskUsd = 1.0,
+            hitTp1 = false
+        )
+        assertEquals(-2.0, sellGap ?: 0.0, 1e-9)
+
+        val runnerGapAfterTp1 = MetaEdgeBacktestEngine.gapStopRawR(
+            direction = ApexDirection.BUY,
+            openPrice = 98.0,
+            stopPrice = 100.0,
+            entryPrice = 100.0,
+            riskUsd = 1.0,
+            hitTp1 = true
+        )
+        assertEquals(-0.05, runnerGapAfterTp1 ?: 0.0, 1e-9)
+        assertNull(
+            MetaEdgeBacktestEngine.gapStopRawR(
+                direction = ApexDirection.BUY,
+                openPrice = 100.0,
+                stopPrice = 99.0,
+                entryPrice = 100.0,
+                riskUsd = 1.0,
+                hitTp1 = false
+            )
+        )
+    }
 }
