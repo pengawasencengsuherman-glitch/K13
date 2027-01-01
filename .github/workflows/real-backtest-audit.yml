@@ -33,7 +33,7 @@ jobs:
       - name: Run production Kotlin backtests
         run: ./gradlew --no-daemon :app:testDebugUnitTest --tests com.example.core.RealBacktestAuditTest
         env:
-          REAL_BACKTEST_DIR: build/real-backtest
+          REAL_BACKTEST_DIR: ${{ github.workspace }}/build/real-backtest
 
       - name: Print audit report
         if: always()
