@@ -75,6 +75,37 @@ class RealBacktestAuditTest {
             dailySwapUsdPerOz = swap,
             gateConfig = chopConfig
         )
+        val (core2xTrades, core2xWf) = H1CoreEngine.backtestCoreQuad(
+            candlesH1 = h1, spreadUsd = spread, slippageUsd = slippage,
+            commissionPerOzUsd = commission, dailySwapUsdPerOz = swap, costMultiplier = 2.0
+        )
+        val (core3xTrades, core3xWf) = H1CoreEngine.backtestCoreQuad(
+            candlesH1 = h1, spreadUsd = spread, slippageUsd = slippage,
+            commissionPerOzUsd = commission, dailySwapUsdPerOz = swap, costMultiplier = 3.0
+        )
+        val (coreNoGap1x, coreNoGapWf) = H1CoreEngine.backtestCoreQuad(
+            candlesH1 = h1, spreadUsd = spread, slippageUsd = slippage,
+            commissionPerOzUsd = commission, dailySwapUsdPerOz = swap, gapThresholdMs = 0L
+        )
+        val (coreNoGap2x, _) = H1CoreEngine.backtestCoreQuad(
+            candlesH1 = h1, spreadUsd = spread, slippageUsd = slippage,
+            commissionPerOzUsd = commission, dailySwapUsdPerOz = swap, costMultiplier = 2.0, gapThresholdMs = 0L
+        )
+        val regimeCache = coreTrades.associateWith { regimeAtSignal(h1, it) }
+        val noMacroBearBuy = coreTrades.filterNot { regimeCache[it] == "MACRO_BEAR" && it.direction == "BUY" }
+        val consensus2Trades = consensusFiltered(coreTrades, 2)
+        val singlePos1x = singlePositionPortfolio(coreTrades)
+        val singlePos2x = singlePositionPortfolio(core2xTrades)
+        val singlePos3x = singlePositionPortfolio(core3xTrades)
+        val singlePosNoGap1x = singlePositionPortfolio(coreNoGap1x)
+        val singlePosNoGap2x = singlePositionPortfolio(coreNoGap2x)
+        val singlePosNoMacroBearBuy = singlePositionPortfolio(noMacroBearBuy)
+        val singlePosChop = singlePositionPortfolio(chopFilteredTrades)
+        val singlePosConsensus2 = singlePositionPortfolio(consensus2Trades)
+        val singlePosVoltgtFirst = singlePositionPortfolio(
+            coreTrades, listOf("VOLTGT-T V1", "PULSE-V V2", "APEX-Q V2", "STRAT-X V2")
+        )
+
         val meta = MetaEdgeBacktestEngine.run(
             candlesH1 = h1,
             spreadUsd = spread,
@@ -100,7 +131,7 @@ class RealBacktestAuditTest {
             appendLine()
             appendLine("- Full round-trip spread **$${money(spread)}/oz**, slippage **$${money(slippage)}/oz**, round-trip commission **$${money(commission)}/oz**, swap **$${money(swap)}/oz/day**.")
             appendLine("- Yahoo does not provide historical bid/ask spreads in this feed. These explicit fixed assumptions are not measured historical execution costs. GC=F is futures; spot swap is excluded.")
-            appendLine("- No synthetic bars or strategy-weight/formula changes. BacktestEngine receives M15 only; both H1 engines use the distinct one-year H1 series. Engine trades may overlap; pooled Core-4 is not a single-position portfolio.")
+            appendLine("- No synthetic bars or strategy-weight/formula changes. BacktestEngine receives M15 only; both H1 engines use the distinct ${h1.size}-bar H1 series. Engine trades may overlap; pooled Core-4 is not a single-position portfolio.")
             appendLine()
             appendLine("## Existing engine results")
             appendLine()
@@ -152,6 +183,52 @@ class RealBacktestAuditTest {
             if (slices.isEmpty()) appendLine("| No trades | — | 0 | — | — | 0.000 | 0.000 | 0.00 |")
             appendLine()
             appendLine("Regimes use only H1 data available at signal close: existing macro-bear condition first, then EMA200 side and ADX(14) >=25 (trend) / <25 (range).")
+            appendLine()
+            appendLine("## Institutional A/B, 1-position portfolio, & 1x/2x/3x stress test")
+            appendLine()
+            appendLine("Realistic trader execution allows max 1 open position at a time (next entry opens after prior trade close).")
+            appendLine()
+            appendLine("| Scenario | Trades | Win rate | PF | Net R | Expectancy R/trade | Max DD R |")
+            appendLine("|---|---:|---:|---:|---:|---:|---:|")
+            appendLine(coreRow("Pooled Core-4, 1x cost (GAP_EXIT ON)", coreTrades))
+            appendLine(coreRow("Pooled Core-4, 2x cost (GAP_EXIT ON)", core2xTrades))
+            appendLine(coreRow("Pooled Core-4, 3x cost (GAP_EXIT ON)", core3xTrades))
+            appendLine(coreRow("Pooled Core-4, 1x cost (GAP_EXIT OFF / hold weekend)", coreNoGap1x))
+            appendLine(coreRow("Pooled Core-4, 2x cost (GAP_EXIT OFF / hold weekend)", coreNoGap2x))
+            appendLine(coreRow("1-Pos Core-4, 1x cost (GAP_EXIT ON)", singlePos1x))
+            appendLine(coreRow("1-Pos Core-4, 2x cost (GAP_EXIT ON)", singlePos2x))
+            appendLine(coreRow("1-Pos Core-4, 3x cost (GAP_EXIT ON)", singlePos3x))
+            appendLine(coreRow("1-Pos Core-4, 1x cost (GAP_EXIT OFF / hold weekend)", singlePosNoGap1x))
+            appendLine(coreRow("1-Pos Core-4, 2x cost (GAP_EXIT OFF / hold weekend)", singlePosNoGap2x))
+            appendLine(coreRow("1-Pos Core-4, 1x cost (drop MACRO_BEAR BUY)", singlePosNoMacroBearBuy))
+            appendLine(coreRow("1-Pos Core-4, 1x cost (ADX/ER chop ON)", singlePosChop))
+            appendLine(coreRow("1-Pos Core-4, 1x cost (consensus >= 2 engines)", singlePosConsensus2))
+            appendLine(coreRow("1-Pos Core-4, 1x cost (VOLTGT/PULSE priority)", singlePosVoltgtFirst))
+            appendLine()
+            appendLine("### Yearly consistency (2024 / 2025 / 2026) — 1-Position Portfolio")
+            appendLine()
+            appendLine("| Scenario | 2024 | 2025 | 2026 | Positive yrs |")
+            appendLine("|---|---|---|---|---:|")
+            appendLine(yearlyRow("1-Pos Core-4 1x (GAP_EXIT ON)", singlePos1x))
+            appendLine(yearlyRow("1-Pos Core-4 1x (GAP_EXIT OFF)", singlePosNoGap1x))
+            appendLine(yearlyRow("1-Pos Core-4 1x (drop MACRO_BEAR BUY)", singlePosNoMacroBearBuy))
+            appendLine(yearlyRow("1-Pos Core-4 1x (ADX/ER chop ON)", singlePosChop))
+            appendLine(yearlyRow("1-Pos Core-4 1x (consensus >= 2)", singlePosConsensus2))
+            appendLine(yearlyRow("1-Pos Core-4 2x (GAP_EXIT ON)", singlePos2x))
+            appendLine(yearlyRow("1-Pos Core-4 3x (GAP_EXIT ON)", singlePos3x))
+            appendLine()
+            appendLine("### Exit reason breakdown (1x cost)")
+            appendLine()
+            appendLine("| Variant | Exit reason | Trades | Win rate | Net R |")
+            appendLine("|---|---|---:|---:|---:|")
+            listOf("Pooled GAP_EXIT ON" to coreTrades, "Pooled GAP_EXIT OFF" to coreNoGap1x).forEach { (label, list) ->
+                list.groupBy { it.exitReason }.toSortedMap().forEach { (reason, items) ->
+                    val m = metrics(items)
+                    appendLine("| $label | $reason | ${m.count} | ${pct(m.winRate)} | ${signed(m.netR)} |")
+                }
+            }
+            appendLine()
+            appendLine("Stress walk-forward strict gates: 2x=${if (core2xWf.passesStrictGate) "PASS" else "FAIL"} (${core2xWf.positiveFolds}/4), 3x=${if (core3xWf.passesStrictGate) "PASS" else "FAIL"} (${core3xWf.positiveFolds}/4), GAP_EXIT_OFF=${if (coreNoGapWf.passesStrictGate) "PASS" else "FAIL"} (${coreNoGapWf.positiveFolds}/4).")
             appendLine()
             appendLine("## Audit notes")
             appendLine()
@@ -275,4 +352,45 @@ class RealBacktestAuditTest {
 
     private fun Properties.double(key: String): Double =
         getProperty(key)?.toDoubleOrNull() ?: error("Missing or invalid metadata field: $key")
+
+    private fun singlePositionPortfolio(
+        trades: List<BacktestTradeRecord>,
+        priority: List<String> = listOf("APEX-Q V2", "VOLTGT-T V1", "STRAT-X V2", "PULSE-V V2")
+    ): List<BacktestTradeRecord> {
+        val rank = priority.withIndex().associate { (i, name) -> name to i }
+        val sorted = trades.sortedWith(
+            compareBy<BacktestTradeRecord> { it.openTsMs }
+                .thenBy { rank[it.engineName] ?: 99 }
+        )
+        val accepted = ArrayList<BacktestTradeRecord>()
+        var busyUntilMs = Long.MIN_VALUE
+        for (t in sorted) {
+            if (t.openTsMs > busyUntilMs) {
+                accepted.add(t)
+                busyUntilMs = t.closeTsMs
+            }
+        }
+        return accepted
+    }
+
+    private fun consensusFiltered(trades: List<BacktestTradeRecord>, minEngines: Int): List<BacktestTradeRecord> {
+        val grouped = trades.groupBy { it.openTsMs to it.direction }
+        return grouped.values
+            .filter { group -> group.map { it.engineName }.distinct().size >= minEngines }
+            .flatten()
+    }
+
+    private fun yearlyRow(label: String, trades: List<BacktestTradeRecord>): String {
+        val years = listOf(2024, 2025, 2026)
+        val byYear = years.map { yr ->
+            metrics(trades.filter {
+                java.time.Instant.ofEpochMilli(it.openTsMs).atZone(java.time.ZoneOffset.UTC).year == yr
+            })
+        }
+        val pos = byYear.count { it.count > 0 && it.netR > 0.0 }
+        val cells = byYear.joinToString(" | ") { m ->
+            if (m.count == 0) "0 trade" else "${m.count}t PF ${num(m.profitFactor)} ${signed(m.netR)}R"
+        }
+        return "| $label | $cells | $pos/3 |"
+    }
 }
