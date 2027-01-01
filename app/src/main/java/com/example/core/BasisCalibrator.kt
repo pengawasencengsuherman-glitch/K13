@@ -528,7 +528,7 @@ object BasisCalibrator {
         val primaryDirection = H1CoreEngine.validatedPrimaryDirection(snapshot.h1CoreVerdict, snapshot.metaEdge)
             ?: return SimpleSignalCardState(
                 verdict = SimpleActionVerdict.WAIT,
-                oneLineReason = "M15 OOS PF 0.57 (<1): nonaktif sebagai pemicu entry/alert. Menunggu Core-4 H1 dan MetaEdge H1 searah dengan net RR 2× positif.",
+                oneLineReason = "M15 OOS PF 0.57 (<1): nonaktif sebagai pemicu entry/alert. Menunggu Core-4 H1 (net RR 2× positif) tanpa konflik arah dari MetaEdge H1.",
                 checklistSummary = candidate.checklistSummary
             )
         val core = snapshot.h1CoreVerdict
