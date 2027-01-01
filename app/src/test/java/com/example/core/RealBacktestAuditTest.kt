@@ -179,13 +179,13 @@ class RealBacktestAuditTest {
             require(bars.zipWithNext().all { (a, b) -> a.timestampMs < b.timestampMs }) {
                 "Candles in ${file.name} must be timestamp-unique and ascending."
             }
-
-            private fun sha256(file: File): String =
-                MessageDigest.getInstance("SHA-256")
-                    .digest(file.readBytes())
-                    .joinToString("") { "%02x".format(it) }
         }
     }
+
+    private fun sha256(file: File): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(file.readBytes())
+            .joinToString("") { "%02x".format(it) }
 
     private fun metrics(trades: List<BacktestTradeRecord>): Metrics {
         var equity = 0.0
