@@ -112,8 +112,15 @@ fun LiveScreen(
     auditLogs: List<AuditLogItem> = emptyList()
 ) {
     val quote = snapshot.quote
-    val primaryCore = snapshot.h1CoreVerdict.takeIf {
-        H1CoreEngine.validatedPrimaryDirection(it, snapshot.metaEdge) != null
+    val primaryDirection = H1CoreEngine.validatedPrimaryDirection(snapshot.h1CoreVerdict, snapshot.metaEdge)
+    val primaryCore = snapshot.h1CoreVerdict.takeIf { primaryDirection != null }
+    val primarySignalDirection = when (primaryDirection) {
+        ApexDirection.BUY -> com.example.core.SignalDirection.BUY
+        ApexDirection.SELL -> com.example.core.SignalDirection.SELL
+        else -> null
+    }
+    val approvedActiveSignal = snapshot.activeSignal?.takeIf {
+        primarySignalDirection != null && it.direction == primarySignalDirection
     }
     val tickDelta = if (quote != null && snapshot.prevMidPrice != null) {
         quote.mid - snapshot.prevMidPrice
@@ -164,8 +171,8 @@ fun LiveScreen(
             }
         }
     }
-    val shiftedActiveSignal = remember(snapshot.activeSignal, activePriceOffset) {
-        snapshot.activeSignal?.let { sig ->
+    val shiftedActiveSignal = remember(approvedActiveSignal, activePriceOffset) {
+        approvedActiveSignal?.let { sig ->
             if (kotlin.math.abs(activePriceOffset) < 1e-6) sig
             else sig.copy(
                 entryPrice = sig.entryPrice + activePriceOffset,
@@ -432,7 +439,7 @@ fun LiveScreen(
 
         // 2. Active Signal OR Confluence Guard Card
         item {
-            val sig = snapshot.activeSignal
+            val sig = approvedActiveSignal
             if (sig != null) {
                 ActiveSignalCard(
                     signal = sig,
