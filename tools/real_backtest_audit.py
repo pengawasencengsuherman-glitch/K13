@@ -163,6 +163,19 @@ def main():
     (args.output_dir / "data-metadata.json").write_text(
         json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
     )
+    properties = {
+        "fetched_at_utc": metadata["fetched_at_utc"],
+        "spread_usd": metadata["cost_assumptions_usd_per_oz"]["full_round_trip_spread"],
+        "slippage_usd": metadata["cost_assumptions_usd_per_oz"]["slippage"],
+        "commission_usd": metadata["cost_assumptions_usd_per_oz"]["round_trip_commission"],
+        "swap_usd": metadata["cost_assumptions_usd_per_oz"]["swap"],
+    }
+    for name, dataset in metadata["datasets"].items():
+        properties.update({f"{name}.{key}": value for key, value in dataset.items()})
+    (args.output_dir / "data-metadata.properties").write_text(
+        "".join(f"{key}={value}\n" for key, value in properties.items()),
+        encoding="utf-8",
+    )
 
 
 if __name__ == "__main__":

@@ -1,9 +1,9 @@
 package com.example.core
 
-import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
+import java.util.Properties
 import java.util.Locale
 import kotlin.math.abs
 
@@ -26,17 +26,16 @@ class RealBacktestAuditTest {
         val root = File(requireNotNull(dir))
         val m15 = readCandles(File(root, "GC=F_M15.csv"))
         val h1 = readCandles(File(root, "GC=F_H1.csv"))
-        val metadata = JSONObject(File(root, "data-metadata.json").readText())
-        val m15Meta = metadata.getJSONObject("datasets").getJSONObject("M15")
-        val h1Meta = metadata.getJSONObject("datasets").getJSONObject("H1")
-        check(m15.size == m15Meta.getInt("bars") && m15.size >= 500)
-        check(h1.size == h1Meta.getInt("bars") && h1.size >= 550)
+        val metadata = Properties().apply {
+            File(root, "data-metadata.properties").inputStream().use(::load)
+        }
+        check(m15.size == metadata.int("M15.bars") && m15.size >= 500)
+        check(h1.size == metadata.int("H1.bars") && h1.size >= 550)
 
-        val costs = metadata.getJSONObject("cost_assumptions_usd_per_oz")
-        val spread = costs.getDouble("full_round_trip_spread")
-        val slippage = costs.getDouble("slippage")
-        val commission = costs.getDouble("round_trip_commission")
-        val swap = costs.getDouble("swap")
+        val spread = metadata.double("spread_usd")
+        val slippage = metadata.double("slippage_usd")
+        val commission = metadata.double("commission_usd")
+        val swap = metadata.double("swap_usd")
         fun runM15(rolloverFilter: Boolean) = BacktestEngine.runRollingWalkForward(
             candlesM15 = m15,
             candlesH1 = emptyList(),
@@ -80,12 +79,12 @@ class RealBacktestAuditTest {
         val report = buildString {
             appendLine("# GC=F real-data backtest audit")
             appendLine()
-            appendLine("Fetched: ${metadata.getString("fetched_at_utc")}")
+            appendLine("Fetched: ${metadata.getProperty("fetched_at_utc")}")
             appendLine()
             appendLine("| Data | Range | Bars | First open UTC | Last close UTC | Timestamp gaps | Unobserved intervals* | Largest gap |")
             appendLine("|---|---:|---:|---|---|---:|---:|---:|")
-            appendLine(metadataRow("M15", m15Meta))
-            appendLine(metadataRow("H1", h1Meta))
+            appendLine(metadataRow("M15", metadata))
+            appendLine(metadataRow("H1", metadata))
             appendLine()
             appendLine("* Unobserved intervals include ordinary exchange closures/weekends; Yahoo alone cannot distinguish these from missing provider bars.")
             appendLine()
@@ -220,11 +219,11 @@ class RealBacktestAuditTest {
         "| $name | ${stats.trades} | ${pct(stats.winRatePct)} | ${num(stats.profitFactor)} | " +
             "${signed(stats.netR)} | ${signed(stats.expectancyR)} | ${num(stats.maxDrawdownR)} |"
 
-    private fun metadataRow(name: String, data: JSONObject): String =
-        "| $name | ${data.getString("requested_range")} | ${data.getInt("bars")} | " +
-            "${data.getString("first_bar_open_utc")} | ${data.getString("last_bar_close_utc")} | " +
-            "${data.getInt("timestamp_gap_count")} | ${data.getInt("unobserved_intervals_between_bars")} | " +
-            "${num(data.getDouble("largest_timestamp_gap_hours"))}h |"
+    private fun metadataRow(name: String, data: Properties): String =
+        "| $name | ${data.getProperty("$name.requested_range")} | ${data.int("$name.bars")} | " +
+            "${data.getProperty("$name.first_bar_open_utc")} | ${data.getProperty("$name.last_bar_close_utc")} | " +
+            "${data.int("$name.timestamp_gap_count")} | ${data.int("$name.unobserved_intervals_between_bars")} | " +
+            "${num(data.double("$name.largest_timestamp_gap_hours"))}h |"
 
     private fun coreTradesCsv(bars: List<Candle>, trades: List<BacktestTradeRecord>): String =
         buildString {
@@ -240,4 +239,10 @@ class RealBacktestAuditTest {
     private fun num(value: Double) = String.format(Locale.US, "%.2f", value)
     private fun signed(value: Double) = String.format(Locale.US, "%+.3f", value)
     private fun pct(value: Double) = String.format(Locale.US, "%.1f%%", value)
+
+    private fun Properties.int(key: String): Int =
+        getProperty(key)?.toIntOrNull() ?: error("Missing or invalid metadata field: $key")
+
+    private fun Properties.double(key: String): Double =
+        getProperty(key)?.toDoubleOrNull() ?: error("Missing or invalid metadata field: $key")
 }
