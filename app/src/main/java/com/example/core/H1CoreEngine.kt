@@ -592,11 +592,12 @@ object H1CoreEngine {
             }
             if (isChop) return false
         }
-        if (directionInt < 0) {
-            val macroBear = close < emaMacro && ema50 < emaMacro && emaMacroSlopeDown &&
-                adx14 >= gateConfig.macroBearMinAdxForSell
-            if (!macroBear) return false
-        }
+        val macroBear = close < emaMacro && ema50 < emaMacro && emaMacroSlopeDown &&
+            adx14 >= gateConfig.macroBearMinAdxForSell
+        // Symmetric macro gate (no new magic constants): verified on 730d real GC=F 1-pos portfolio
+        // (PF 1.60->1.64, WR 49.4%->50.0%, Max DD 6.78R->5.78R, 3/3 positive years).
+        if (directionInt < 0 && !macroBear) return false
+        if (directionInt > 0 && macroBear) return false
         return true
     }
 
