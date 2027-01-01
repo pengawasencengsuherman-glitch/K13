@@ -20,7 +20,8 @@ data class MetaEdgeBacktestStats(
     val expectancyR: Double = 0.0,
     val avgCostR: Double = 0.0,
     val strongSignals: Int = 0,
-    val setupSignals: Int = 0
+    val setupSignals: Int = 0,
+    val gapThroughStops: Int = 0
 )
 
 @Immutable
@@ -162,6 +163,7 @@ object MetaEdgeBacktestEngine {
         var totalCostR = 0.0
         var strongCount = 0
         var setupCount = 0
+        var gapThroughStops = 0
         var barsEval = 0
 
         fun settleTrade(rawR: Double) {
@@ -199,9 +201,14 @@ object MetaEdgeBacktestEngine {
                 val stopHit = if (isBuy) bar.low <= sl else bar.high >= sl
                 val tp1Hit = !hitTp1 && if (isBuy) bar.high >= tp1 else bar.low <= tp1
                 val tp2Hit = if (isBuy) bar.high >= tp2 else bar.low <= tp2
+                val gapStopR = gapStopRawR(dir, bar.open, sl, entry, slDist, hitTp1)
 
                 // Conservative intrabar ordering: stop-first if both touched on same bar
                 when {
+                    gapStopR != null -> {
+                        gapThroughStops++
+                        settleTrade(gapStopR)
+                    }
                     stopHit -> {
                         val realized = if (hitTp1) TP1_RR * 0.5 else -1.0
                         settleTrade(realized)
@@ -277,7 +284,26 @@ object MetaEdgeBacktestEngine {
             expectancyR = expR,
             avgCostR = avgCost,
             strongSignals = strongCount,
-            setupSignals = setupCount
+            setupSignals = setupCount,
+            gapThroughStops = gapThroughStops
         )
+    }
+
+    internal fun gapStopRawR(
+        direction: ApexDirection,
+        openPrice: Double,
+        stopPrice: Double,
+        entryPrice: Double,
+        riskUsd: Double,
+        hitTp1: Boolean
+    ): Double? {
+        if (direction == ApexDirection.NEUTRAL ||
+            !openPrice.isFinite() || !stopPrice.isFinite() || !entryPrice.isFinite() ||
+            !riskUsd.isFinite() || riskUsd <= 0.0
+        ) return null
+        val gapThroughStop = if (direction == ApexDirection.BUY) openPrice < stopPrice else openPrice > stopPrice
+        if (!gapThroughStop) return null
+        val runnerR = (if (direction == ApexDirection.BUY) openPrice - entryPrice else entryPrice - openPrice) / riskUsd
+        return if (hitTp1) TP1_RR * 0.5 + runnerR * 0.5 else runnerR
     }
 }

@@ -1352,6 +1352,56 @@ class ZuhriRepository(
                 basisAnomalySkipped = calM15.wasSkippedAnomaly,
                 dataQualityReasons = dataQuality.blockingReasons
             )
+            val soloClosedTotal = soloEngineStats.values.sumOf { it.totalAll }
+            val isPaxgNow = effectiveQuote?.source == com.example.core.FeedSource.BINANCE_PAXG
+            val tActCount = tournamentSignals.count { it.isActionable }
+            val v2ActCount = v2Signals.count { it.isActionable }
+            val v3ActCount = v3Signals.count { it.isActionable }
+            val metaCacheKey = "${closedH1.lastOrNull()?.timestampMs ?: 0L}|$session|${globalSafety.isSafeForConfluenceAlert}|${h1CoreVerdict.direction}|$tActCount|$v2ActCount|$v3ActCount|$soloClosedTotal|$isPaxgNow|${Math.round(effectiveSpread * 100.0)}|${Math.round(config.baseRiskPct * 100.0)}|${config.isSwapFree}"
+            val metaMaxAgeMs = if (inForeground) 4_000L else 30_000L
+            val cachedMeta = lastMetaEdgeSignal
+            val metaEdge = if (!isNewM15Bar && cachedMeta != null && metaCacheKey == lastMetaEdgeKey && (nowMs - lastMetaEdgeEvalMs) < metaMaxAgeMs) {
+                cachedMeta
+            } else {
+                runCatching {
+                    com.example.core.AurumMetaEdgeEngine.evaluate(
+                        candlesH1 = closedH1,
+                        quote = effectiveQuote,
+                        session = session,
+                        globalSafety = globalSafety,
+                        spreadUsd = effectiveSpread,
+                        slippageUsd = config.slippageBufferUsd,
+                        commissionPerOzUsd = config.commissionRtPerLot / config.contractSizeOz.coerceAtLeast(1.0),
+                        dailySwapUsdPerOz = if (config.isSwapFree) 0.0 else config.dailySwapUsdPerOz,
+                        tournamentSignals = tournamentSignals,
+                        orthogonalV2Signals = v2Signals,
+                        academicV3Signals = v3Signals,
+                        h1CoreVerdict = h1CoreVerdict,
+                        baseRiskPct = config.baseRiskPct,
+                        sampleTradesCount = soloClosedTotal,
+                        isPaxgFailover = isPaxgNow
+                    )
+                }.getOrElse {
+                    com.example.core.AurumMetaSignal(
+                        timestampMs = closedH1.lastOrNull()?.timestampMs ?: nowMs,
+                        ready = false,
+                        barsUsed = closedH1.size,
+                        verdict = com.example.core.MetaEdgeVerdict.WAIT_NEUTRAL,
+                        rationale = "Meta-Edge diisolasi sementara (${it.javaClass.simpleName})."
+                    )
+                }.also {
+                    lastMetaEdgeSignal = it
+                    lastMetaEdgeKey = metaCacheKey
+                    lastMetaEdgeEvalMs = nowMs
+                }
+            }
+            val validatedPrimaryDirection =
+                com.example.core.H1CoreEngine.validatedPrimaryDirection(h1CoreVerdict, metaEdge)
+            val validatedSignalDirection = when (validatedPrimaryDirection) {
+                com.example.core.ApexDirection.BUY -> com.example.core.SignalDirection.BUY
+                com.example.core.ApexDirection.SELL -> com.example.core.SignalDirection.SELL
+                else -> null
+            }
             val isQuietNow = config.quietHoursEnabled && MarketSessionClock.isWithinQuietHoursWib(
                 epochMs = nowMs,
                 startHourWib = config.quietStartHourWib,
@@ -1371,14 +1421,21 @@ class ZuhriRepository(
             )
 
             if (researchOut.auditLogDetail != null) {
-                if (researchOut.hasCoreV2Actionable && globalSafety.isSafeForConfluenceAlert && !opposesV2) {
+                if (researchOut.hasCoreV2Actionable &&
+                    validatedPrimaryDirection != null &&
+                    v2LivePlan?.direction == validatedSignalDirection &&
+                    globalSafety.isSafeForConfluenceAlert && !opposesV2
+                ) {
                     logAudit("SIGNAL", "[V2 H1 LIVE] $researchConsensusLabel", researchOut.auditLogDetail)
                 } else {
                     logAudit("INFO", "[RISET H1] $researchConsensusLabel", researchOut.auditLogDetail)
                 }
             }
             if (globalSafety.isSafeForConfluenceAlert && !inFridayPreClose && !opposesV2 &&
-                v2LivePlan != null && researchOut.notifyKey != null &&
+                v2LivePlan != null &&
+                validatedPrimaryDirection != null &&
+                v2LivePlan.direction == validatedSignalDirection &&
+                researchOut.notifyKey != null &&
                 researchOut.notifyKey != lastNotifiedResearchKey
             ) {
                 val (v2Expired, v2ExpiredReason) = ZuhriRepositoryHelpers.checkV2DeliveryExpiry(
@@ -1469,6 +1526,8 @@ class ZuhriRepository(
             if (config.allowArenaLiveAlerts &&
                 confluence.isEligibleForLiveAlert(minReq) &&
                 hasBacktestedVoter &&
+                validatedPrimaryDirection != null &&
+                confluence.direction == validatedSignalDirection &&
                 globalSafety.isSafeForConfluenceAlert &&
                 activeRegime != MarketRegime.TRANSITION &&
                 pairKey != null &&
@@ -1556,7 +1615,6 @@ class ZuhriRepository(
                 weightSourceStats = blendedWeightStats,
                 openShadows = emptyMap()
             )
-            val soloClosedTotal = soloEngineStats.values.sumOf { it.totalAll }
             val soloActiveCount = activeSoloShadows.size
 
             val updatedPre = curr.copy(
@@ -1612,48 +1670,6 @@ class ZuhriRepository(
                 stableBarsSinceCooldown = stableBarsAfterCooldown,
                 lastUpdatedMs = nowMs
             )
-            val isPaxgNow = effectiveQuote?.source == com.example.core.FeedSource.BINANCE_PAXG
-            val tActCount = tournamentSignals.count { it.isActionable }
-            val v2ActCount = v2Signals.count { it.isActionable }
-            val v3ActCount = v3Signals.count { it.isActionable }
-            val metaCacheKey = "${closedH1.lastOrNull()?.timestampMs ?: 0L}|$session|${globalSafety.isSafeForConfluenceAlert}|${h1CoreVerdict.direction}|$tActCount|$v2ActCount|$v3ActCount|$soloClosedTotal|$isPaxgNow|${Math.round(effectiveSpread * 100.0)}|${Math.round(config.baseRiskPct * 100.0)}|${config.isSwapFree}"
-            val metaMaxAgeMs = if (inForeground) 4_000L else 30_000L
-            val cachedMeta = lastMetaEdgeSignal
-            val metaEdge = if (!isNewM15Bar && cachedMeta != null && metaCacheKey == lastMetaEdgeKey && (nowMs - lastMetaEdgeEvalMs) < metaMaxAgeMs) {
-                cachedMeta
-            } else {
-                runCatching {
-                    com.example.core.AurumMetaEdgeEngine.evaluate(
-                        candlesH1 = closedH1,
-                        quote = effectiveQuote,
-                        session = session,
-                        globalSafety = globalSafety,
-                        spreadUsd = effectiveSpread,
-                        slippageUsd = config.slippageBufferUsd,
-                        commissionPerOzUsd = config.commissionRtPerLot / config.contractSizeOz.coerceAtLeast(1.0),
-                        dailySwapUsdPerOz = if (config.isSwapFree) 0.0 else config.dailySwapUsdPerOz,
-                        tournamentSignals = tournamentSignals,
-                        orthogonalV2Signals = v2Signals,
-                        academicV3Signals = v3Signals,
-                        h1CoreVerdict = h1CoreVerdict,
-                        baseRiskPct = config.baseRiskPct,
-                        sampleTradesCount = soloClosedTotal,
-                        isPaxgFailover = isPaxgNow
-                    )
-                }.getOrElse {
-                    com.example.core.AurumMetaSignal(
-                        timestampMs = closedH1.lastOrNull()?.timestampMs ?: nowMs,
-                        ready = false,
-                        barsUsed = closedH1.size,
-                        verdict = com.example.core.MetaEdgeVerdict.WAIT_NEUTRAL,
-                        rationale = "Meta-Edge diisolasi sementara (${it.javaClass.simpleName})."
-                    )
-                }.also {
-                    lastMetaEdgeSignal = it
-                    lastMetaEdgeKey = metaCacheKey
-                    lastMetaEdgeEvalMs = nowMs
-                }
-            }
             val withMetaDraft = updatedPre.copy(metaEdge = metaEdge)
             val withMeta = withMetaDraft.copy(
                 simpleVerdict = BasisCalibrator.buildSimpleVerdict(withMetaDraft, config)
@@ -1697,7 +1713,12 @@ class ZuhriRepository(
                         metaEdge.verdict == com.example.core.MetaEdgeVerdict.STRONG_SELL) ||
                     (confluence.status == com.example.core.ConfluenceStatus.CONFLUENCE_SELL &&
                         metaEdge.verdict == com.example.core.MetaEdgeVerdict.STRONG_BUY)
-            if (isMetaStrong && !metaConflictsWithConfluence && globalSafety.isSafeForConfluenceAlert && activeRegime != MarketRegime.TRANSITION) {
+            if (isMetaStrong &&
+                metaEdge.direction == validatedPrimaryDirection &&
+                !metaConflictsWithConfluence &&
+                globalSafety.isSafeForConfluenceAlert &&
+                activeRegime != MarketRegime.TRANSITION
+            ) {
                 val metaKey = "${metaEdge.timestampMs}:${metaEdge.verdict.name}"
                 val metaCooldownOk = metaEdge.direction != lastMetaStrongDir || (nowMs - lastMetaStrongAlertAtMs) >= 30L * 60_000L
                 if (metaKey != lastNotifiedMetaStrongKey && metaCooldownOk) {
@@ -1726,6 +1747,8 @@ class ZuhriRepository(
                 activeRegime == MarketRegime.TRANSITION &&
                 pendingRegimeStreak >= 2 &&
                 globalSafety.isSafeForConfluenceAlert &&
+                validatedPrimaryDirection != null &&
+                (if (indicators.htfBias == "BULLISH") com.example.core.ApexDirection.BUY else com.example.core.ApexDirection.SELL) == validatedPrimaryDirection &&
                 preQuote != null &&
                 (indicators.htfBias == "BULLISH" || indicators.htfBias == "BEARISH") &&
                 (nowMs - lastPreAlertAtMs) >= 30L * 60_000L
@@ -1739,7 +1762,15 @@ class ZuhriRepository(
                 )
             }
 
-            if (handleActiveSignalMilestoneAlerts(activeSig, effectiveQuote, staleSec, maxStaleAllowedSec, config, isQuietNow)) {
+            if (handleActiveSignalMilestoneAlerts(
+                    activeSig?.takeIf { it.direction == validatedSignalDirection },
+                    effectiveQuote,
+                    staleSec,
+                    maxStaleAllowedSec,
+                    config,
+                    isQuietNow
+                )
+            ) {
                 runtimeDirty = true
             }
 

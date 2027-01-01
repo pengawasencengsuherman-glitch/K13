@@ -169,10 +169,40 @@ class H1CoreAndWalkForwardTest {
     @Test
     fun core4BacktestRunsCleanlyOnTrendingSeries() {
         val bars = buildTrendingH1Bars(count = 750, startPrice = 2000.0, step = 1.8)
-        val (trades, wf) = H1CoreEngine.backtestCoreQuad(bars, costMultiplier = 2.0, gapThresholdMs = 0L)
+        val spread = 0.22
+        val (trades, wf) = H1CoreEngine.backtestCoreQuad(
+            bars,
+            spreadUsd = spread,
+            costMultiplier = 2.0,
+            gapThresholdMs = 0L
+        )
         assertTrue("Expected positive-edge trades on smooth trend", trades.isNotEmpty())
         assertEquals(2.0, wf.costMultiplier, 0.001)
         assertEquals(4, wf.folds.size)
+        trades.forEach { trade ->
+            val entryIndex = bars.indexOfFirst { it.timestampMs == trade.openTsMs }
+            val entryBar = bars[entryIndex]
+            val effectiveSpread = spread * 2.0 *
+                if (MarketSessionClock.isNyRolloverBlackout(entryBar.timestampMs)) 2.5 else 1.0
+            val expectedEntry = entryBar.open + if (trade.direction == "BUY") effectiveSpread / 2.0 else -effectiveSpread / 2.0
+            assertEquals("Recorded entry must include its ask/bid spread fill", expectedEntry, trade.entryPrice, 1e-6)
+            val expectedRisk = maxOf(
+                Indicators.wilderAtr(bars.take(entryIndex), 14) * 4.0,
+                OrthogonalQuantEngines.MIN_RISK_USD
+            )
+            assertEquals(
+                "SL risk must be measured from the actual fill",
+                expectedRisk,
+                kotlin.math.abs(trade.entryPrice - trade.stopLoss),
+                1e-5
+            )
+            assertEquals(
+                "TP distance must retain configured RR from the actual fill",
+                kotlin.math.abs(trade.entryPrice - trade.stopLoss) * 2.5,
+                kotlin.math.abs(trade.tp1Price - trade.entryPrice),
+                1e-5
+            )
+        }
     }
 
     @Test

@@ -48,15 +48,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AuditLogItem
+import com.example.core.ApexDirection
 import com.example.core.BasisCalibrator
 import com.example.core.ChartTimeframe
 import com.example.core.EngineConfig
 import com.example.core.EngineSnapshot
-import com.example.core.H1CoreStatus
+import com.example.core.H1CoreEngine
 import com.example.core.MarketGuards
 import com.example.core.MarketSessionClock
 import com.example.core.isClosedAt
-import com.example.core.SignalDirection
 import com.example.core.SignalStatus
 import com.example.core.StressTier
 import com.example.core.SystemState
@@ -112,6 +112,16 @@ fun LiveScreen(
     auditLogs: List<AuditLogItem> = emptyList()
 ) {
     val quote = snapshot.quote
+    val primaryDirection = H1CoreEngine.validatedPrimaryDirection(snapshot.h1CoreVerdict, snapshot.metaEdge)
+    val primaryCore = snapshot.h1CoreVerdict.takeIf { primaryDirection != null }
+    val primarySignalDirection = when (primaryDirection) {
+        ApexDirection.BUY -> com.example.core.SignalDirection.BUY
+        ApexDirection.SELL -> com.example.core.SignalDirection.SELL
+        else -> null
+    }
+    val approvedActiveSignal = snapshot.activeSignal?.takeIf {
+        primarySignalDirection != null && it.direction == primarySignalDirection
+    }
     val tickDelta = if (quote != null && snapshot.prevMidPrice != null) {
         quote.mid - snapshot.prevMidPrice
     } else 0.0
@@ -161,8 +171,8 @@ fun LiveScreen(
             }
         }
     }
-    val shiftedActiveSignal = remember(snapshot.activeSignal, activePriceOffset) {
-        snapshot.activeSignal?.let { sig ->
+    val shiftedActiveSignal = remember(approvedActiveSignal, activePriceOffset) {
+        approvedActiveSignal?.let { sig ->
             if (kotlin.math.abs(activePriceOffset) < 1e-6) sig
             else sig.copy(
                 entryPrice = sig.entryPrice + activePriceOffset,
@@ -429,7 +439,7 @@ fun LiveScreen(
 
         // 2. Active Signal OR Confluence Guard Card
         item {
-            val sig = snapshot.activeSignal
+            val sig = approvedActiveSignal
             if (sig != null) {
                 ActiveSignalCard(
                     signal = sig,
@@ -627,9 +637,9 @@ fun LiveScreen(
                     livePrice = quote?.let { it.mid + activePriceOffset },
                     activeSignal = shiftedActiveSignal,
                     pullbackZone = shiftedPullbackZone,
-                    refEntry = (snapshot.activeSignal?.entryPrice ?: snapshot.h1CoreVerdict.entryPrice ?: snapshot.simpleVerdict.entryPrice)?.plus(activePriceOffset),
-                    refSl = (snapshot.activeSignal?.stopLoss ?: snapshot.h1CoreVerdict.stopLoss ?: snapshot.simpleVerdict.stopLoss)?.plus(activePriceOffset),
-                    refTp1 = (snapshot.activeSignal?.tp1Price ?: snapshot.h1CoreVerdict.tp1Price ?: snapshot.simpleVerdict.takeProfit)?.plus(activePriceOffset),
+                    refEntry = (primaryCore?.entryPrice ?: snapshot.simpleVerdict.entryPrice)?.plus(activePriceOffset),
+                    refSl = (primaryCore?.stopLoss ?: snapshot.simpleVerdict.stopLoss)?.plus(activePriceOffset),
+                    refTp1 = (primaryCore?.tp1Price ?: snapshot.simpleVerdict.takeProfit)?.plus(activePriceOffset),
                     keyLevels = shiftedKeyLevels,
                     showKeyLevels = showKeyLevels
                 )
@@ -750,8 +760,8 @@ private fun ObsidianLiveDecisionCard(
     activePriceOffset: Double
 ) {
     val hasQuote = snapshot.quote != null
-    val activeSig = snapshot.activeSignal
     val h1 = snapshot.h1CoreVerdict
+    val primaryDirection = H1CoreEngine.validatedPrimaryDirection(h1, snapshot.metaEdge)
     val actionLabel: String
     val actionColor: androidx.compose.ui.graphics.Color
     val rawEntry: Double?
@@ -759,22 +769,14 @@ private fun ObsidianLiveDecisionCard(
     val rawTp: Double?
 
     when {
-        activeSig != null && hasQuote && snapshot.dataQualityReasons.isEmpty() -> {
-            val isBuy = activeSig.direction == SignalDirection.BUY
-            actionLabel = if (isBuy) "BUY" else "SELL"
-            actionColor = if (isBuy) EmeraldBuy else CrimsonSell
-            rawEntry = activeSig.entryPrice
-            rawSl = activeSig.stopLoss
-            rawTp = activeSig.tp1Price
-        }
-        hasQuote && snapshot.dataQualityReasons.isEmpty() && h1.status == H1CoreStatus.BUY_H1 -> {
+        primaryDirection == ApexDirection.BUY && hasQuote && snapshot.dataQualityReasons.isEmpty() -> {
             actionLabel = "BUY"
             actionColor = EmeraldBuy
             rawEntry = h1.entryPrice
             rawSl = h1.stopLoss
             rawTp = h1.tp1Price
         }
-        hasQuote && snapshot.dataQualityReasons.isEmpty() && h1.status == H1CoreStatus.SELL_H1 -> {
+        primaryDirection == ApexDirection.SELL && hasQuote && snapshot.dataQualityReasons.isEmpty() -> {
             actionLabel = "SELL"
             actionColor = CrimsonSell
             rawEntry = h1.entryPrice
@@ -896,6 +898,13 @@ private fun ObsidianLiveDecisionCard(
                     color = actionColor,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
+                )
+                Text(
+                    text = "M15 OOS PF 0.57 (<1): nonaktif sebagai pemicu entry/alert.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AmberGate,
+                    maxLines = 2,
+                    modifier = Modifier.testTag("m15_oos_disabled_notice")
                 )
                 if (!holdReason.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))

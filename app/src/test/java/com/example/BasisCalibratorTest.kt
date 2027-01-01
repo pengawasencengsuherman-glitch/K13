@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.core.ApexDirection
+import com.example.core.AurumMetaSignal
 import com.example.core.BasisCalibrator
 import com.example.core.BocpdHawkesEngine
 import com.example.core.Candle
@@ -10,9 +11,12 @@ import com.example.core.DfaOuEngine
 import com.example.core.DualEngineComparison
 import com.example.core.EngineSnapshot
 import com.example.core.FeedSource
+import com.example.core.H1CoreStatus
+import com.example.core.H1CoreVerdict
 import com.example.core.LiveQuote
 import com.example.core.MarketRegime
 import com.example.core.MarketSession
+import com.example.core.MetaEdgeVerdict
 import com.example.core.PlaybookType
 import com.example.core.SignalDirection
 import com.example.core.SimpleActionVerdict
@@ -166,9 +170,35 @@ class BasisCalibratorTest {
             )
         )
         val strongVerdict = BasisCalibrator.buildSimpleVerdict(strongSnap)
-        assertEquals(SimpleActionVerdict.STRONG_BUY, strongVerdict.verdict)
-        assertEquals(2910.0, strongVerdict.entryPrice!!, 0.001)
-        assertEquals(0.04, strongVerdict.safeLots!!, 0.001)
+        assertEquals(SimpleActionVerdict.WAIT, strongVerdict.verdict)
+        assertTrue(strongVerdict.oneLineReason.contains("M15 OOS PF 0.57"))
+
+        val validatedSnap = strongSnap.copy(
+            h1CoreVerdict = H1CoreVerdict(
+                status = H1CoreStatus.BUY_H1,
+                direction = ApexDirection.BUY,
+                entryPrice = 2920.0,
+                stopLoss = 2900.0,
+                tp1Price = 2970.0,
+                netRr2x = 1.25
+            ),
+            metaEdge = AurumMetaSignal(
+                ready = true,
+                verdict = MetaEdgeVerdict.STRONG_BUY,
+                direction = ApexDirection.BUY,
+                netRr2x = 1.10
+            )
+        )
+        val validatedVerdict = BasisCalibrator.buildSimpleVerdict(validatedSnap)
+        assertEquals(SimpleActionVerdict.SINGLE_BUY, validatedVerdict.verdict)
+        assertEquals(2920.0, validatedVerdict.entryPrice!!, 0.001)
+        assertEquals(2970.0, validatedVerdict.takeProfit!!, 0.001)
+        assertEquals(
+            SimpleActionVerdict.WAIT,
+            BasisCalibrator.buildSimpleVerdict(
+                validatedSnap.copy(h1CoreVerdict = validatedSnap.h1CoreVerdict.copy(netRr2x = 0.0))
+            ).verdict
+        )
 
         val conflictSnap = strongSnap.copy(
             confluence = strongSnap.confluence.copy(
@@ -177,7 +207,7 @@ class BasisCalibratorTest {
                 pairIdempotencyKey = null
             )
         )
-        assertEquals(SimpleActionVerdict.AVOID_CONFLICT, BasisCalibrator.buildSimpleVerdict(conflictSnap).verdict)
+        assertEquals(SimpleActionVerdict.WAIT, BasisCalibrator.buildSimpleVerdict(conflictSnap).verdict)
 
         val waitSnap = EngineSnapshot()
         assertEquals(SimpleActionVerdict.WAIT, BasisCalibrator.buildSimpleVerdict(waitSnap).verdict)

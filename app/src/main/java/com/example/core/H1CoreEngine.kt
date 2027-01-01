@@ -305,6 +305,25 @@ object H1CoreEngine {
 
     val SHADOW_M15_V1_NAMES: Set<String> = BacktestEngine.BACKTEST_VERIFIED_ENGINES
 
+    fun validatedPrimaryDirection(
+        coreVerdict: H1CoreVerdict,
+        metaEdge: AurumMetaSignal
+    ): ApexDirection? {
+        val coreDirection = when (coreVerdict.status) {
+            H1CoreStatus.BUY_H1 -> ApexDirection.BUY
+            H1CoreStatus.SELL_H1 -> ApexDirection.SELL
+            else -> return null
+        }
+        return coreDirection.takeIf {
+            coreVerdict.netRr2x.isFinite() &&
+                coreVerdict.netRr2x > 0.0 &&
+                metaEdge.isActionable &&
+                metaEdge.direction == coreDirection &&
+                metaEdge.netRr2x.isFinite() &&
+                metaEdge.netRr2x > 0.0
+        }
+    }
+
     fun evaluateLatest(
         closedH1: List<Candle>,
         v3Signals: List<AcademicEngineSignal>,
@@ -674,8 +693,11 @@ object H1CoreEngine {
                 )
                 val closeIdx = (eIdx + barsHeld).coerceAtMost(sorted.lastIndex)
                 busyUntil[name] = closeIdx
-                val sl = if (d > 0) eOpen - risk else eOpen + risk
-                val tp = if (d > 0) eOpen + risk * gateConfig.fixedTp1Rr else eOpen - risk * gateConfig.fixedTp1Rr
+                val entrySpread = effectiveSpreadAt(sorted[eIdx].timestampMs, baseSpread)
+                val halfEntrySpread = entrySpread / 2.0
+                val entryFill = if (d > 0) eOpen + halfEntrySpread else eOpen - halfEntrySpread
+                val sl = if (d > 0) entryFill - risk else entryFill + risk
+                val tp = if (d > 0) entryFill + risk * gateConfig.fixedTp1Rr else entryFill - risk * gateConfig.fixedTp1Rr
                 trades.add(
                     BacktestTradeRecord(
                         engineName = name,
@@ -683,10 +705,10 @@ object H1CoreEngine {
                         openTsMs = sorted[eIdx].timestampMs,
                         closeTsMs = sorted[closeIdx].timestampMs,
                         direction = if (d > 0) "BUY" else "SELL",
-                        entryPrice = eOpen,
+                        entryPrice = entryFill,
                         stopLoss = sl,
                         tp1Price = tp,
-                        spreadUsd = baseSpread,
+                        spreadUsd = entrySpread,
                         slippageUsd = slippageUsd * safeMult,
                         commissionPerOzUsd = commissionPerOzUsd * safeMult,
                         costR = costR,
@@ -726,11 +748,11 @@ object H1CoreEngine {
         gapThresholdMs: Long
     ): CoreSimOutcome {
         val eBar = sorted[entryBarIdx]
-        val eSpread = if (MarketSessionClock.isNyRolloverBlackout(eBar.timestampMs)) baseSpread * 2.5 else baseSpread
+        val eSpread = effectiveSpreadAt(eBar.timestampMs, baseSpread)
         val halfEntry = eSpread / 2.0
         val entryFill = if (dirInt > 0) eBar.open + halfEntry else eBar.open - halfEntry
-        val sl = if (dirInt > 0) eBar.open - risk else eBar.open + risk
-        val tp = if (dirInt > 0) eBar.open + risk * tpRr else eBar.open - risk * tpRr
+        val sl = if (dirInt > 0) entryFill - risk else entryFill + risk
+        val tp = if (dirInt > 0) entryFill + risk * tpRr else entryFill - risk * tpRr
         val endIdx = min(sorted.lastIndex, entryBarIdx + maxHoldBars)
         var daysCrossed = 0
         var lastSwapTs = eBar.timestampMs
@@ -753,7 +775,7 @@ object H1CoreEngine {
             val isGap = j > entryBarIdx && gapThresholdMs > 0L && (b.timestampMs - sorted[j - 1].timestampMs) > gapThresholdMs
             if (isGap) {
                 val pb = sorted[j - 1]
-                val ps = if (MarketSessionClock.isNyRolloverBlackout(pb.timestampMs)) baseSpread * 2.5 else baseSpread
+                val ps = effectiveSpreadAt(pb.timestampMs, baseSpread)
                 val ef = if (dirInt > 0) pb.close - ps / 2.0 else pb.close + ps / 2.0
                 return finish(ef, (j - 1) - entryBarIdx, "GAP_EXIT", ps)
             }
@@ -761,7 +783,7 @@ object H1CoreEngine {
                 daysCrossed += MarketSessionClock.computeSwapDaysWithTripleWednesday(lastSwapTs, b.timestampMs)
                 lastSwapTs = b.timestampMs
             }
-            val bs = if (MarketSessionClock.isNyRolloverBlackout(b.timestampMs)) baseSpread * 2.5 else baseSpread
+            val bs = effectiveSpreadAt(b.timestampMs, baseSpread)
             val hs = bs / 2.0
             if (dirInt > 0) {
                 val bo = b.open - hs
@@ -781,10 +803,13 @@ object H1CoreEngine {
                 if (al <= tp) return finish(tp, j - entryBarIdx, "TP1", bs)
             }
         }
-        val fs = if (MarketSessionClock.isNyRolloverBlackout(sorted[endIdx].timestampMs)) baseSpread * 2.5 else baseSpread
+        val fs = effectiveSpreadAt(sorted[endIdx].timestampMs, baseSpread)
         val ef = if (dirInt > 0) sorted[endIdx].close - fs / 2.0 else sorted[endIdx].close + fs / 2.0
         return finish(ef, endIdx - entryBarIdx, "TIME_STOP", fs)
     }
+
+    private fun effectiveSpreadAt(timestampMs: Long, baseSpread: Double): Double =
+        if (MarketSessionClock.isNyRolloverBlackout(timestampMs)) baseSpread * 2.5 else baseSpread
 }
 
 /**
